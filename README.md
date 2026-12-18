@@ -1,2 +1,83 @@
 # the_last_query
-A read-only SQL investigation agent with deterministic guardrails and LLM-driven reasoning.
+
+A read-only SQL investigation agent. A model decides which questions to ask. Deterministic checks decide what SQL may run and what text may leave the process.
+
+## What it does
+
+You ask a bounded question. The agent may look up allowed tables, read their columns and foreign keys, explain a query, and run a single `SELECT`. The public answer is markdown. Result rows are returned only when you ask for them.
+
+The model is not the security boundary. SQL is checked before it runs. Hidden fields and raw SQL are removed from the answer.
+
+## Requirements
+
+- Python 3.14
+- [uv](https://docs.astral.sh/uv/)
+- Two Postgres databases, or two roles on one server
+
+`DATABASE_URL` is the database under investigation. Give that login read-only rights. The agent still refuses writes, but the database role should refuse them too.
+
+`APP_DATABASE_URL` stores conversations, audit rows, and the caller lock. It is separate from the database being investigated.
+
+## Setup
+
+```bash
+uv sync --all-groups
+cp examples/.env.example .env
+psql "$APP_DATABASE_URL" -f migrations/001_init.sql
+```
+
+Edit `.env` before you start the app.
+
+Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias needs a primary model and two fallbacks. Each fallback must use a different vendor from the primary and from each other. Supported providers are `anthropic`, `openai`, and `ollama`. Set the API key for each hosted provider you list. `SQL_AGENT__MODEL` may name another registered alias. A raw model id is rejected.
+
+`examples/table_access.yaml` is a sample allowlist. Unlisted tables are denied. A hidden field needs a non-empty `field` and `reason`. Point `TABLE_ACCESS_PATH` at the file for your schema.
+
+`CALLER_ID` is the single operator. Startup inserts that caller when the row is missing.
+
+Leave `API_TOKEN` unset only on a machine that is not reachable by anyone else. When it is set, every route requires `Authorization: Bearer <token>`.
+
+Start the app:
+
+```bash
+uv run uvicorn the_last_query.main:app --reload
+```
+
+## Routes
+
+| Method | Path | Result |
+| --- | --- | --- |
+| `POST` | `/api/v1/query` | JSON answer. `include_data=true` adds result rows. |
+| `POST` | `/api/v1/query/markdown` | Markdown answer only. |
+| `GET` | `/api/v1/conversations` | This caller's conversations. |
+| `GET` | `/api/v1/conversations/{id}` | One conversation and its turns. |
+| `PATCH` | `/api/v1/conversations/{id}` | Replace the title. |
+| `DELETE` | `/api/v1/conversations/{id}` | Remove the live conversation. Audit rows stay. |
+
+Status codes: `400` rejected input, `401` missing or wrong token, `403` locked caller, `404` unknown conversation, `429` rate or size cap, `502` model failure, `503` store failure, `504` model timeout.
+
+A question is stored in the app database with its public answer. Logs keep the outcome, the signal, and lengths. They do not keep the question text.
+
+## Limits
+
+Defaults live in `src/the_last_query/conversations/limits.py`.
+
+- 5 calls a minute and 30 a day, counted from the audit table
+- 50 turns in one conversation and 20 open conversations
+- Live conversations idle for 14 days are deleted for an active caller
+- The fifth misuse signal in seven days sets the caller to `locked`
+
+Guidance, such as a vague question, does not count as misuse. Deleting a conversation does not reset the caps.
+
+Unlock is a SQL update. Set `status_changed_at` as well, or the previous misuse signals still fall inside the window:
+
+```sql
+UPDATE callers
+SET status = 'active', status_changed_at = CURRENT_TIMESTAMP
+WHERE id = '00000000-0000-4000-8000-000000000001';
+```
+
+## Tests
+
+```bash
+uv run pytest
+```
