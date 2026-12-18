@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, NoReturn
@@ -255,6 +256,43 @@ def _require_openai_api_key(settings: Settings) -> str:
     return api_key.get_secret_value()
 
 
+class _LazyProviderClient:
+    """Build a provider client on the first call, after tools are bound.
+
+    API keys are read at that moment. A fallback that is never reached does not
+    require its key.
+    """
+
+    def __init__(
+        self,
+        factory: Callable[[], Any],
+        *,
+        tools: Sequence[Any] | None = None,
+        bind_kwargs: dict[str, Any] | None = None,
+    ) -> None:
+        self._factory = factory
+        self._tools = tools
+        self._bind_kwargs = bind_kwargs
+        self._client: Any = None
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> _LazyProviderClient:
+        return _LazyProviderClient(self._factory, tools=tools, bind_kwargs=kwargs)
+
+    def _materialize(self) -> Any:
+        if self._client is None:
+            client = self._factory()
+            if self._tools is not None:
+                client = client.bind_tools(self._tools, **(self._bind_kwargs or {}))
+            self._client = client
+        return self._client
+
+    def invoke(self, input: Any, config: Any | None = None, **kwargs: Any) -> Any:
+        return self._materialize().invoke(input, config=config, **kwargs)
+
+    async def ainvoke(self, input: Any, config: Any | None = None, **kwargs: Any) -> Any:
+        return await self._materialize().ainvoke(input, config=config, **kwargs)
+
+
 def _build_single_client(
     spec: ModelSpec,
     *,
@@ -301,6 +339,20 @@ def _build_single_client(
     raise ValueError(f"Unknown provider: {spec.provider!r}")
 
 
+def _client_factory(config: LLMConfig, spec: ModelSpec, *, is_primary: bool) -> Callable[[], Any]:
+    def build() -> Any:
+        return _build_single_client(
+            spec,
+            max_tokens=config.max_tokens,
+            streaming=config.streaming,
+            timeout_s=config.timeout_s,
+            max_retries=config.max_retries if is_primary else config.fallback_max_retries,
+            extra=config.extra if is_primary else {},
+        )
+
+    return build
+
+
 def _build_client(config: LLMConfig) -> FallbackChatModel:
     chain = config.chain or [
         ModelSpec(
@@ -315,15 +367,20 @@ def _build_client(config: LLMConfig) -> FallbackChatModel:
     members: list[ChainMember] = []
     for index, spec in enumerate(chain):
         is_primary = index == 0
-        client = _build_single_client(
-            spec,
-            max_tokens=config.max_tokens,
-            streaming=config.streaming,
-            timeout_s=config.timeout_s,
-            max_retries=config.max_retries if is_primary else config.fallback_max_retries,
-            extra=config.extra if is_primary else {},
+        members.append(
+            ChainMember(
+                name=spec.name,
+                model_id=spec.id,
+                vendor=spec.vendor,
+                client=_LazyProviderClient(
+                    _client_factory(
+                        config,
+                        spec,
+                        is_primary=is_primary,
+                    )
+                ),
+            )
         )
-        members.append(ChainMember(name=spec.name, model_id=spec.id, vendor=spec.vendor, client=client))
     return FallbackChatModel(
         members,
         agent_name=AGENT_NAME,
