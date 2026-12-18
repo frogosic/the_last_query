@@ -172,6 +172,88 @@ def test_anthropic_client_requires_an_api_key(monkeypatch: pytest.MonkeyPatch) -
         registry._build_single_client(spec, max_tokens=100, streaming=False, timeout_s=1, max_retries=0, extra={})
 
 
+class _RecordingChat:
+    def __init__(self, provider: str, constructed: list[str], **_kwargs: object) -> None:
+        constructed.append(provider)
+        self.provider = provider
+
+    def bind_tools(self, _tools: object, **_kwargs: object) -> _RecordingChat:
+        return self
+
+    def invoke(self, _input: object, config: object = None, **_kwargs: object) -> str:
+        return self.provider
+
+    async def ainvoke(self, _input: object, config: object = None, **_kwargs: object) -> str:
+        return self.invoke(_input, config=config)
+
+
+def _chain_config() -> registry.LLMConfig:
+    return registry.LLMConfig(
+        provider=LLMProvider.ANTHROPIC,
+        model="primary-id",
+        max_tokens=100,
+        chain=[
+            registry.ModelSpec(
+                name="primary",
+                id="primary-id",
+                provider=LLMProvider.ANTHROPIC,
+                vendor="anthropic",
+                tools=True,
+                max_output_tokens=100,
+            ),
+            registry.ModelSpec(
+                name="fallback",
+                id="fallback-id",
+                provider=LLMProvider.OPENAI,
+                vendor="openai",
+                tools=True,
+                max_output_tokens=100,
+            ),
+        ],
+    )
+
+
+def test_unused_provider_key_is_not_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    constructed: list[str] = []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        registry,
+        "ChatAnthropic",
+        lambda **kwargs: _RecordingChat("anthropic", constructed, **kwargs),
+    )
+    monkeypatch.setattr(
+        registry,
+        "ChatOpenAI",
+        lambda **kwargs: _RecordingChat("openai", constructed, **kwargs),
+    )
+
+    client = registry._build_client(_chain_config())
+    client.bind_tools([])
+    assert constructed == []
+    assert client.invoke([]) == "anthropic"
+    assert constructed == ["anthropic"]
+
+
+def test_called_provider_requires_its_own_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    constructed: list[str] = []
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        registry,
+        "ChatOpenAI",
+        lambda **kwargs: _RecordingChat("openai", constructed, **kwargs),
+    )
+
+    client = registry._build_client(_chain_config())
+
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        client.invoke([])
+    assert constructed == []
+
+
 def test_llm_text_flattens_string_and_blocks() -> None:
     assert registry.llm_text("plain") == "plain"
     assert registry.llm_text(type("Response", (), {"content": [{"type": "text", "text": "hi"}]})()) == "hi"
