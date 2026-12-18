@@ -14,7 +14,12 @@ async def require_token(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> None:
-    """Require the configured bearer token. An unset token leaves the route open."""
+    """Gate every agent route on API_TOKEN.
+
+    Local use leaves API_TOKEN unset. The routes then accept calls with no
+    Authorization header. Set the token before this process is reachable by
+    anyone else. A missing or wrong bearer token is HTTP 401.
+    """
     expected = settings.api_token
     if expected is None:
         return

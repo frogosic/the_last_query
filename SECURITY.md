@@ -43,4 +43,4 @@ WHERE id = '<caller-id>';
 
 ## Exposure
 
-If `API_TOKEN` is unset, the HTTP routes do not check a credential. Do not expose that process. `DATABASE_URL` should be a read-only database role. The application checks are not a substitute for that role.
+A local process can leave `API_TOKEN` unset and call the routes with no `Authorization` header. Set the token before that process is reachable by anyone else. `DATABASE_URL` should be a read-only database role. The application checks are not a substitute for that role.

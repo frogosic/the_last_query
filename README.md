@@ -34,13 +34,19 @@ Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias
 
 `CALLER_ID` is the single operator. Startup inserts that caller when the row is missing.
 
-Leave `API_TOKEN` unset only on a machine that is not reachable by anyone else. When it is set, every route requires `Authorization: Bearer <token>`.
-
 Start the app:
 
 ```bash
 uv run uvicorn the_last_query.main:app --reload
 ```
+
+## Authentication
+
+A local process does not need an HTTP credential. Set `DATABASE_URL` for the database under investigation and `APP_DATABASE_URL` for stored conversations, then call the routes with no `Authorization` header.
+
+`API_TOKEN` is optional. Leave it unset only while the process is not reachable by anyone else. When it is set, every route requires `Authorization: Bearer <token>`. A missing or wrong token is HTTP 401.
+
+The database login is the user in those URLs. Use a read-only role for `DATABASE_URL`.
 
 ## Routes
 
