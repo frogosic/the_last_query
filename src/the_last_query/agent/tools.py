@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
-from contextlib import AbstractAsyncContextManager
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from langchain_core.tools import tool
@@ -28,26 +26,6 @@ MAX_CELL_STRING_LENGTH = 500
 MAX_BYTES_LENGTH = 500
 SAFE_TABLE_IDENTIFIER_PATTERN = re.compile(r"^[a-z_][a-z0-9_]*$", re.IGNORECASE)
 _MAX_TABLE_NAME_PARTS = 2
-
-
-class _PreparedStatement(Protocol):
-    def get_attributes(self) -> Sequence[Any]: ...
-
-    async def fetch(self) -> Sequence[Any]: ...
-
-
-class _Connection(Protocol):
-    def transaction(self) -> AbstractAsyncContextManager[object]: ...
-
-    async def execute(self, query: str, *args: object) -> str: ...
-
-    async def fetch(self, query: str, *args: object) -> Sequence[Any]: ...
-
-    async def prepare(self, query: str) -> _PreparedStatement: ...
-
-
-class _Pool(Protocol):
-    def acquire(self) -> AbstractAsyncContextManager[_Connection]: ...
 
 
 def _to_json_safe(value: Any) -> Any:
@@ -119,7 +97,7 @@ def _all_hidden_fields() -> set[str]:
     return {field.field.lower() for rule in config.values() for field in rule.hidden_fields}
 
 
-def build_tools(pool: _Pool, row_cap: int, timeout_seconds: int) -> list[BaseTool]:
+def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]:
     @tool
     def search_allowed_tables(keywords: list[str]) -> list[str]:
         """Search allowed table names that contain all provided keywords.
