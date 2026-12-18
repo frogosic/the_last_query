@@ -23,20 +23,21 @@ def test_defaults_match_the_local_operator_setup() -> None:
     assert settings.models_path.as_posix() == "examples/models.yml"
     assert settings.caller_id == UUID("00000000-0000-4000-8000-000000000001")
     assert settings.api_token is None
-    assert settings.bedrock_region == "us-east-1"
+    assert settings.openai_api_key is None
+    assert settings.anthropic_api_key is None
     assert settings.ollama_base_url == "http://localhost:11434"
 
 
 def test_blank_secrets_are_unset(monkeypatch) -> None:
     monkeypatch.setenv("API_TOKEN", "")
     monkeypatch.setenv("OPENAI_API_KEY", "  ")
-    monkeypatch.setenv("AWS_PROFILE_BEDROCK", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
 
     settings = EnvFreeSettings()
 
     assert settings.api_token is None
     assert settings.openai_api_key is None
-    assert settings.aws_profile_bedrock is None
+    assert settings.anthropic_api_key is None
 
 
 def test_environment_overrides_defaults(monkeypatch) -> None:

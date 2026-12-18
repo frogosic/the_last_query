@@ -1,0 +1,31 @@
+# Replace the ids with models your account can call.
+# The primary and each fallback must use different vendors.
+
+models:
+  balanced_primary:
+    id: replace-with-primary-model-id
+    provider: anthropic
+    vendor: anthropic
+    tools: true
+    max_output_tokens: 8192
+
+  balanced_fallback_openai:
+    id: replace-with-openai-model-id
+    provider: openai
+    vendor: openai
+    tools: true
+    max_output_tokens: 8192
+
+  balanced_fallback_ollama:
+    id: replace-with-ollama-model-id
+    provider: ollama
+    vendor: ollama
+    tools: true
+    max_output_tokens: 8192
+
+aliases:
+  balanced:
+    primary: balanced_primary
+    fallbacks:
+      - balanced_fallback_openai
+      - balanced_fallback_ollama
