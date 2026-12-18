@@ -1,0 +1,10 @@
+# Alias from the model registry. The provider comes from that alias.
+model: balanced
+max_tokens: 4096
+streaming: false
+requires_tools: true
+
+timeout_s: 120.0
+max_retries: 2
+
+extra: {}

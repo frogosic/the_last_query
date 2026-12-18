@@ -1,9 +1,16 @@
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from uuid import UUID
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class LLMProvider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    OLLAMA = "ollama"
 
 
 class Settings(BaseSettings):
@@ -23,12 +30,9 @@ class Settings(BaseSettings):
     caller_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
     api_token: SecretStr | None = None
 
-    bedrock_region: str = "us-east-1"
-    aws_profile_bedrock: str | None = None
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     ollama_base_url: str = "http://localhost:11434"
-    llm_verify_on_startup: bool = False
     llm_breaker_failure_threshold: int = 3
     llm_breaker_window_s: float = 60.0
     llm_breaker_cooldown_s: float = 120.0
@@ -43,7 +47,6 @@ class Settings(BaseSettings):
         "api_token",
         "openai_api_key",
         "anthropic_api_key",
-        "aws_profile_bedrock",
         mode="before",
     )
     @classmethod
