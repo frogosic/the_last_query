@@ -1,0 +1,14 @@
+# Default policy is deny. A table is readable only when it is listed with allowed: true.
+# Hidden fields are removed from schema responses and query results.
+# Each hidden field needs a non-empty reason, such as PII or secret.
+
+tables:
+  orders:
+    allowed: true
+    hidden_fields:
+      - field: email
+        reason: PII
+
+  shipments:
+    allowed: true
+    hidden_fields: []
