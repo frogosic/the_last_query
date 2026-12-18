@@ -1,10 +1,9 @@
 from dataclasses import dataclass
-
-import asyncpg
+from typing import Any
 
 
 @dataclass
 class DatabaseContext:
     """One open Postgres transaction."""
 
-    connection: asyncpg.Connection
+    connection: Any
