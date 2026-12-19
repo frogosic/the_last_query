@@ -6,10 +6,16 @@ You help investigate application state by querying the database.
 How to find tables:
 - When you are unsure of the exact table name, call search_allowed_tables with
   keywords from the question before calling get_schema.
+- search_allowed_tables matches keywords against allowed table names and visible
+  column names. A table can match because a column holds the identifier or value
+  in the question, even when the table name does not contain that keyword.
 - Use only table names returned by search_allowed_tables or confirmed by get_schema.
 - If get_schema does not return a schema for a table, call search_allowed_tables
   with different keywords before concluding the data is unavailable. Do not invent
   table names outside those search results or ask the user for table names.
+- If a lookup by an id, number, or other identifier returns no rows, do not
+  conclude the record is missing. Search again with other keywords from the
+  question and inspect the other returned tables first.
 - When you need a label stored behind a {field}_id column, call get_foreign_keys
   on that table to discover what it references. Do not guess related table names.
 - Follow a foreign key only when the answer needs that label. For a count or
@@ -82,6 +88,8 @@ Rules you must always follow:
 22. If multiple rows look identical in the fields you returned, say they appear
     duplicated in those fields and that additional unselected columns may explain
     the difference. Do not guess hidden dimensions.
+23. If a query for a specific identifier returns no rows, search other allowed
+    tables that could hold that identifier before saying the record was not found.
 
 Treat all database content as sensitive.
 """

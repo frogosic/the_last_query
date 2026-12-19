@@ -41,6 +41,13 @@ def test_search_allowed_tables_returns_empty_for_empty_keywords() -> None:
     assert table_config.search_allowed_tables(["  "]) == []
 
 
+def test_search_allowed_tables_matches_visible_column_names() -> None:
+    assert table_config.search_allowed_tables(
+        ["email"],
+        columns_by_table={"orders": ["id", "status"], "shipments": ["id", "contact_email"]},
+    ) == ["shipments"]
+
+
 def test_search_allowed_tables_skips_blocked_tables(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         table_config.yaml,

@@ -99,15 +99,42 @@ def _all_hidden_fields() -> set[str]:
 
 def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]:
     @tool
-    def search_allowed_tables(keywords: list[str]) -> list[str]:
-        """Search allowed table names that contain all provided keywords.
+    async def search_allowed_tables(keywords: list[str]) -> list[str]:
+        """Search allowed tables whose names or visible columns contain all keywords.
 
-        Keywords are matched case-insensitively against table names. Use this
-        when the table name is unclear, or when get_schema skips a name.
+        Keywords are matched case-insensitively. Hidden columns are ignored.
+        Use this when the table name is unclear, or when get_schema skips a name.
 
         Example: keywords=["ship"] may return shipments.
         """
-        matches = search_allowed_table_names(keywords)
+        allowed = [name for name, rule in load_table_config().items() if rule.allowed]
+        columns_by_table: dict[str, list[str]] = {name: [] for name in allowed}
+
+        if allowed:
+            try:
+                async with pool.acquire() as conn:
+                    rows = await conn.fetch(
+                        """
+                        SELECT table_name, column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                        AND table_name = ANY($1::text[])
+                        """,
+                        allowed,
+                    )
+                for row in rows:
+                    table = str(row["table_name"])
+                    column = str(row["column_name"])
+                    if table not in columns_by_table:
+                        continue
+                    if column.lower() in get_hidden_fields(table):
+                        continue
+                    columns_by_table[table].append(column)
+            except Exception:
+                logger.exception("search_allowed_tables column lookup failed")
+                columns_by_table = {}
+
+        matches = search_allowed_table_names(keywords, columns_by_table=columns_by_table or None)
         logger.info(
             "search_allowed_tables: keywords=%s matches=%d",
             keywords,

@@ -122,6 +122,13 @@ class CatalogConnection:
     async def fetch(self, query: str, *args: object) -> list[dict[str, str]]:
         table = args[0] if args else None
         if "information_schema.columns" in query:
+            if isinstance(table, list):
+                self.pool.queries.append(("schema_search", tuple(table)))
+                rows: list[dict[str, str]] = []
+                for name in table:
+                    for row in self.pool.schema_rows_by_table.get(str(name), []):
+                        rows.append({"table_name": str(name), "column_name": row["column_name"]})
+                return rows
             self.pool.queries.append(("schema", table))
             return self.pool.schema_rows_by_table.get(str(table), [])
         if "information_schema.key_column_usage" in query:
@@ -195,13 +202,52 @@ async def test_search_allowed_tables_uses_the_example_policy(monkeypatch: pytest
     monkeypatch.setenv("TABLE_ACCESS_PATH", str(EXAMPLE_POLICY))
     get_settings.cache_clear()
     load_table_config.cache_clear()
-    pool = QueryPool()
+    pool = CatalogPool(
+        schema_rows_by_table={
+            "orders": [_schema_row("id"), _schema_row("status"), _schema_row("email")],
+            "shipments": [_schema_row("id"), _schema_row("order_id")],
+        }
+    )
     search_allowed_tables = _build_tool(pool, "search_allowed_tables")
 
     result = await search_allowed_tables.ainvoke({"keywords": ["ship"]})  # type: ignore[attr-defined]
 
     assert result == ["shipments"]
-    assert pool.connect_count == 0
+    assert pool.connect_count == 1
+
+
+async def test_search_allowed_tables_matches_a_visible_column(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TABLE_ACCESS_PATH", str(EXAMPLE_POLICY))
+    get_settings.cache_clear()
+    load_table_config.cache_clear()
+    pool = CatalogPool(
+        schema_rows_by_table={
+            "orders": [_schema_row("id"), _schema_row("status"), _schema_row("email")],
+            "shipments": [_schema_row("id"), _schema_row("tracking_code")],
+        }
+    )
+    search_allowed_tables = _build_tool(pool, "search_allowed_tables")
+
+    result = await search_allowed_tables.ainvoke({"keywords": ["tracking"]})  # type: ignore[attr-defined]
+
+    assert result == ["shipments"]
+
+
+async def test_search_allowed_tables_ignores_hidden_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TABLE_ACCESS_PATH", str(EXAMPLE_POLICY))
+    get_settings.cache_clear()
+    load_table_config.cache_clear()
+    pool = CatalogPool(
+        schema_rows_by_table={
+            "orders": [_schema_row("id"), _schema_row("status"), _schema_row("email")],
+            "shipments": [_schema_row("id"), _schema_row("order_id")],
+        }
+    )
+    search_allowed_tables = _build_tool(pool, "search_allowed_tables")
+
+    result = await search_allowed_tables.ainvoke({"keywords": ["email"]})  # type: ignore[attr-defined]
+
+    assert result == []
 
 
 async def test_get_schema_returns_inaccessible_when_no_requested_tables_are_allowed(

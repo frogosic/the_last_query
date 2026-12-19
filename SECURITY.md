@@ -7,7 +7,7 @@ The model is not the security boundary. The HTTP response is not the security bo
 1. **Input.** A question is rejected when it asks for a dump, raw SQL, a destructive statement, personal data, or a secret. If the verdict cannot be parsed, the question is rejected.
 2. **SQL validation.** Only one `SELECT` in the `public` schema is allowed. `SELECT *`, hidden columns, hidden aliases, and JSON row builders are rejected.
 3. **Table policy.** `TABLE_ACCESS_PATH` is default deny. A table is readable only when it is listed with `allowed: true`. A hidden field needs a name and a reason.
-4. **Tool execution.** Schema lookup, foreign keys, `EXPLAIN`, and `run_query` skip blocked tables and hidden fields. `EXPLAIN` and `run_query` use only SQL that already passed validation.
+4. **Tool execution.** Table search, schema lookup, foreign keys, `EXPLAIN`, and `run_query` skip blocked tables and hidden fields. `EXPLAIN` and `run_query` use only SQL that already passed validation.
 5. **Model-visible tool output.** Tool results omit hidden columns. The row cap and statement timeout are applied in the tool, not by the model.
 6. **Public answer.** The markdown answer and the structured analysis are checked again. Raw SQL, secrets, and hidden field names are replaced with a safe fallback. Result rows are omitted unless the request sets `include_data=true`.
 7. **Logs and audit.** Logs keep the outcome, the signal, and lengths. They do not keep the question. The question and the public answer are stored in the app database. Deleting a conversation removes the live row and leaves the audit row. Rate limits and the misuse count read the audit row.
