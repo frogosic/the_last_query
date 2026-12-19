@@ -34,16 +34,7 @@ _STATEMENT_SQL_PATTERNS = [
     re.compile(r"\bQUERY PLAN\b", re.IGNORECASE),
 ]
 
-# Bare keywords such as DO, CREATE, and GRANT are English words in product copy.
-# They apply to the narrative answer, not to cell values.
-_KEYWORD_SQL_PATTERNS = [
-    re.compile(
-        r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|CALL|DO)\b",
-        re.IGNORECASE,
-    ),
-]
-
-RAW_SQL_PATTERNS = [*_STATEMENT_SQL_PATTERNS, *_KEYWORD_SQL_PATTERNS]
+RAW_SQL_PATTERNS = list(_STATEMENT_SQL_PATTERNS)
 
 SENSITIVE_OUTPUT_TERMS = {
     "raw provider response",

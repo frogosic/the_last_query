@@ -276,7 +276,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         clean_sql = validation.sql
 
         try:
-            async with pool.acquire() as conn, conn.transaction():
+            async with pool.acquire() as conn, conn.transaction(readonly=True):
                 await conn.execute("SET LOCAL search_path = public")
                 await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
                 rows = await conn.fetch(f"EXPLAIN {clean_sql}")
@@ -338,7 +338,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         capped_sql = f"SELECT * FROM ({clean_sql}) AS _q LIMIT {row_cap + 1}"
 
         try:
-            async with pool.acquire() as conn, conn.transaction():
+            async with pool.acquire() as conn, conn.transaction(readonly=True):
                 await conn.execute("SET LOCAL search_path = public")
                 await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
                 statement = await conn.prepare(capped_sql)

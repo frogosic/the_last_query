@@ -102,7 +102,7 @@ Application checks are not a substitute for database permissions.
 
 - The agent answers one bounded question at a time. It does not run writes, dumps, or raw SQL.
 - Only tables listed with `allowed: true` are readable.
-- Hidden fields are omitted even when a query asks for them.
+- Hidden fields are omitted even when a query asks for them, including whole-row references.
 - Result rows are omitted unless the request sets `include_data=true`.
 - The public answer can still be wrong. Check important results against the returned rows.
 - Live model quality depends on the configured providers. The repository tests do not call paid models.

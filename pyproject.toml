@@ -1,6 +1,6 @@
 [project]
 name = "the-last-query"
-version = "0.1.0"
+version = "0.1.1"
 description = "A read-only SQL investigation agent with deterministic guardrails and LLM-driven reasoning."
 readme = "README.md"
 license = "MIT"

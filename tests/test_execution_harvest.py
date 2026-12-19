@@ -68,3 +68,24 @@ def test_harvest_executions_detects_cap_exceeded_message() -> None:
 
     assert harvest.cap_exceeded is True
     assert harvest.run_queries == []
+
+
+def test_harvest_executions_ignores_earlier_turns() -> None:
+    messages = [
+        HumanMessage(content="How many pending orders?"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "call-1", "name": "run_query", "args": {"sql": "SELECT count(*) AS total FROM orders"}}],
+        ),
+        ToolMessage(
+            tool_call_id="call-1",
+            content=json.dumps({"rows": [{"total": 12}], "row_count": 1, "columns": ["total"], "error": None}),
+        ),
+        AIMessage(content="There are 12 pending orders."),
+        HumanMessage(content="What is the status of order id 1?"),
+        AIMessage(content="I did not run a query."),
+    ]
+
+    harvest = harvest_executions(messages)
+
+    assert harvest.run_queries == []
