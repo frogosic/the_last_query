@@ -60,7 +60,7 @@ def _parse_decimal(value: Any) -> Decimal | None:
     if isinstance(value, str):
         try:
             return Decimal(value.strip())
-        except (InvalidOperation, ValueError):
+        except InvalidOperation, ValueError:
             return None
 
     return None

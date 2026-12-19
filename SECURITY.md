@@ -2,6 +2,18 @@
 
 The model is not the security boundary. The HTTP response is not the security boundary. Sensitive values are stopped before they reach the model, and again before they reach the caller.
 
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| 0.1.x | Yes |
+
+## Report a vulnerability
+
+Use GitHub private vulnerability reporting on this repository. Do not open a public issue for a vulnerability, a leaked secret, or a bypass of the query or output checks.
+
+Include the affected version, the steps to reproduce, and the impact. You should receive an acknowledgement within seven days.
+
 ## Seven layers
 
 1. **Input.** A question is rejected when it asks for a dump, raw SQL, a destructive statement, personal data, or a secret. If the verdict cannot be parsed, the question is rejected.

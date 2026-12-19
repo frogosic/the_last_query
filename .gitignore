@@ -4,6 +4,7 @@ __pycache__/
 .env
 .cursorignore
 docker-compose.local.yml
+table_access.yaml
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

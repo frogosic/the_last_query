@@ -19,11 +19,13 @@ def test_normalize_display_value(value: object, expected: object) -> None:
 
 
 def test_normalize_row_normalizes_all_columns() -> None:
-    row = normalize_row({
-        "term": "67.0000000000000000",
-        "rate": "0.1799000000000000",
-        "name": "widget-250",
-    })
+    row = normalize_row(
+        {
+            "term": "67.0000000000000000",
+            "rate": "0.1799000000000000",
+            "name": "widget-250",
+        }
+    )
 
     assert row == {
         "term": 67,

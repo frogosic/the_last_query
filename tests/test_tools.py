@@ -284,14 +284,14 @@ async def test_get_schema_skips_invalid_tables_and_hidden_columns(monkeypatch: p
             "shipments": [
                 _schema_row("id", "uuid"),
                 _schema_row("status", "text"),
-                _schema_row("account_number", "text"),
+                _schema_row("private_ref", "text"),
             ],
         }
     )
     allowed_tables = {"orders", "shipments"}
     hidden_fields_by_table = {
         "orders": {"email"},
-        "shipments": {"account_number"},
+        "shipments": {"private_ref"},
     }
     monkeypatch.setattr(sql_tools, "is_table_allowed", lambda table_name: table_name in allowed_tables)
     monkeypatch.setattr(
@@ -321,7 +321,7 @@ async def test_get_schema_skips_invalid_tables_and_hidden_columns(monkeypatch: p
     assert "created_at timestamp  nullable" in result
     assert "-- shipments" in result
     assert "email" not in result
-    assert "account_number" not in result
+    assert "private_ref" not in result
     assert "audit_log" not in result
     assert "private" not in result
     assert "other_database" not in result

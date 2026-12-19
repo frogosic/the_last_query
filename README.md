@@ -8,6 +8,16 @@ You ask a bounded question. The agent may look up allowed tables, read their col
 
 The model is not the security boundary. SQL is checked before it runs. Hidden fields and raw SQL are removed from the answer.
 
+## Architecture
+
+1. The input guard rejects unbounded dumps, raw SQL, writes, personal data, and secrets.
+2. The model may call table search, schema lookup, foreign keys, `EXPLAIN`, and `run_query`.
+3. Table search matches allowed table names and visible column names. Hidden columns are ignored.
+4. The SQL validator allows one read-only `SELECT` in `public` against the allowlist.
+5. Query tools apply the row cap and statement timeout.
+6. The output guard removes raw SQL, hidden fields, and policy-bypass suggestions from the public answer.
+7. Conversations, audit rows, and the caller lock live in a separate app database.
+
 ## Requirements
 
 - Python 3.14
@@ -18,6 +28,22 @@ The model is not the security boundary. SQL is checked before it runs. Hidden fi
 
 `APP_DATABASE_URL` stores conversations, audit rows, and the caller lock. It is separate from the database being investigated.
 
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Read-only login for the database under investigation. |
+| `APP_DATABASE_URL` | Login for conversations, audit rows, and the caller lock. |
+| `TABLE_ACCESS_PATH` | YAML allowlist. Unlisted tables are denied. |
+| `MODELS_PATH` | Model registry and fallback chain. |
+| `QUERY_ROW_CAP` | Maximum rows returned by one query. Default `500`. |
+| `QUERY_TIMEOUT_SECONDS` | Statement timeout. Default `120`. |
+| `API_TOKEN` | Optional bearer token for every route. |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Required only when that provider is called. |
+| `OLLAMA_BASE_URL` | Local Ollama endpoint. Default `http://localhost:11434`. |
+
+Copy `examples/.env.example` and edit it before starting the app.
+
 ## Setup
 
 ```bash
@@ -25,8 +51,6 @@ uv sync --all-groups
 cp examples/.env.example .env
 psql "$APP_DATABASE_URL" -f migrations/001_init.sql
 ```
-
-Edit `.env` before you start the app.
 
 Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias needs a primary model and two fallbacks. Each fallback must use a different vendor from the primary and from each other. Supported providers are `anthropic`, `openai`, and `ollama`. Set the API key for each hosted provider you list. `SQL_AGENT__MODEL` may name another registered alias. A raw model id is rejected.
 
@@ -46,7 +70,7 @@ uv run uvicorn the_last_query.main:app --reload
 
 Compose starts the app database, applies `migrations/001_init.sql` on the first start, and runs the server. The database under investigation stays outside Compose.
 
-If that database is on this machine, point `DATABASE_URL` at `host.docker.internal` instead of `localhost`. Set `ANTHROPIC_API_KEY` for the Haiku primary model. The default Compose file uses `examples/table_access.yaml`. To run with another allowlist, copy those overrides into `docker-compose.yml` before you start the app.
+If that database is on this machine, point `DATABASE_URL` at `host.docker.internal` instead of `localhost`. Set the API key for each hosted provider listed in `examples/models.yml`. The default Compose file uses `examples/table_access.yaml`. To run with another allowlist, copy those overrides into `docker-compose.yml` before you start the app.
 
 ```bash
 export DATABASE_URL=postgresql://readonly:readonly@host.docker.internal:5432/app
@@ -63,6 +87,25 @@ A local process does not need an HTTP credential. Set `DATABASE_URL` for the dat
 `API_TOKEN` is optional. Leave it unset only while the process is not reachable by anyone else. When it is set, every route requires `Authorization: Bearer <token>`. A missing or wrong token is HTTP 401.
 
 The database login is the user in those URLs. Use a read-only role for `DATABASE_URL`.
+
+## Safe deployment
+
+- Give `DATABASE_URL` a role that can `SELECT` only the allowed tables.
+- Keep `APP_DATABASE_URL` on a separate database or role from the investigation data.
+- Set `API_TOKEN` before the process is reachable by anyone else.
+- Keep the allowlist outside the image and review hidden fields before exposing a new table.
+- Do not put provider keys, database passwords, or a real allowlist in the repository.
+
+Application checks are not a substitute for database permissions.
+
+## Limitations
+
+- The agent answers one bounded question at a time. It does not run writes, dumps, or raw SQL.
+- Only tables listed with `allowed: true` are readable.
+- Hidden fields are omitted even when a query asks for them.
+- Result rows are omitted unless the request sets `include_data=true`.
+- The public answer can still be wrong. Check important results against the returned rows.
+- Live model quality depends on the configured providers. The repository tests do not call paid models.
 
 ## Routes
 
@@ -101,5 +144,10 @@ WHERE id = '00000000-0000-4000-8000-000000000001';
 ## Tests
 
 ```bash
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy
 uv run pytest
 ```
+
+PostgreSQL integration tests run when `INTEGRATION_ADMIN_URL` points at a disposable database.

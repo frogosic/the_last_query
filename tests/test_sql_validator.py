@@ -7,11 +7,11 @@ from the_last_query.agent.sql_validator import SQLValidationResult
 @pytest.fixture(autouse=True)
 def table_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     """Validator tests stub the allowlist. They do not read the policy file."""
-    allowed_tables = {"orders", "shipments", "invoices"}
+    allowed_tables = {"orders", "shipments", "items"}
     hidden_fields_by_table = {
         "orders": {"email", "phone"},
-        "shipments": {"account_number"},
-        "invoices": set[str](),
+        "shipments": {"private_ref"},
+        "items": set[str](),
     }
 
     monkeypatch.setattr(validator, "is_table_allowed", lambda table_name: table_name in allowed_tables)
@@ -263,7 +263,7 @@ def test_rejects_hidden_field_in_join_condition() -> None:
         """
         SELECT o.id, s.id AS shipment_id
         FROM orders o
-        JOIN shipments s ON s.account_number = o.id
+        JOIN shipments s ON s.private_ref = o.id
         """,
         "Query references a restricted field.",
     )

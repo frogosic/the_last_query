@@ -73,37 +73,43 @@ def test_invalid_env_override_is_rejected(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_registry_rejects_fewer_than_two_fallbacks() -> None:
     with pytest.raises(ValidationError, match="at least 2 fallbacks"):
-        registry.ModelRegistry.model_validate({
-            "models": {
-                "a": _model("id-a", "anthropic"),
-                "b": _model("id-b", "openai"),
-            },
-            "aliases": {"balanced": {"primary": "a", "fallbacks": ["b"]}},
-        })
+        registry.ModelRegistry.model_validate(
+            {
+                "models": {
+                    "a": _model("id-a", "anthropic"),
+                    "b": _model("id-b", "openai"),
+                },
+                "aliases": {"balanced": {"primary": "a", "fallbacks": ["b"]}},
+            }
+        )
 
 
 def test_registry_rejects_same_vendor_fallback() -> None:
     with pytest.raises(ValidationError, match="must differ from primary vendor"):
-        registry.ModelRegistry.model_validate({
-            "models": {
-                "a": _model("id-a", "anthropic"),
-                "b": _model("id-b", "anthropic"),
-                "c": _model("id-c", "openai"),
-            },
-            "aliases": {"balanced": {"primary": "a", "fallbacks": ["b", "c"]}},
-        })
+        registry.ModelRegistry.model_validate(
+            {
+                "models": {
+                    "a": _model("id-a", "anthropic"),
+                    "b": _model("id-b", "anthropic"),
+                    "c": _model("id-c", "openai"),
+                },
+                "aliases": {"balanced": {"primary": "a", "fallbacks": ["b", "c"]}},
+            }
+        )
 
 
 def test_registry_rejects_duplicate_fallback_vendors() -> None:
     with pytest.raises(ValidationError, match="fallback vendors must be distinct"):
-        registry.ModelRegistry.model_validate({
-            "models": {
-                "a": _model("id-a", "anthropic"),
-                "b": _model("id-b", "openai"),
-                "c": _model("id-c", "openai"),
-            },
-            "aliases": {"balanced": {"primary": "a", "fallbacks": ["b", "c"]}},
-        })
+        registry.ModelRegistry.model_validate(
+            {
+                "models": {
+                    "a": _model("id-a", "anthropic"),
+                    "b": _model("id-b", "openai"),
+                    "c": _model("id-c", "openai"),
+                },
+                "aliases": {"balanced": {"primary": "a", "fallbacks": ["b", "c"]}},
+            }
+        )
 
 
 def test_requires_tools_rejects_a_member_without_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -269,4 +275,3 @@ def _model(model_id: str, vendor: str) -> dict[str, object]:
         "tools": True,
         "max_output_tokens": 100,
     }
-
