@@ -171,6 +171,36 @@ def test_rejects_select_star() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT o::text AS info FROM orders o",
+        "SELECT json_agg(o) FROM orders o",
+        "SELECT row(o.*) FROM orders o",
+        "SELECT o FROM orders o",
+        "SELECT set_config('statement_timeout', '0', false) FROM orders",
+    ],
+)
+def test_rejects_whole_row_references_and_session_changes(sql: str) -> None:
+    result = validator.validate_sql(sql)
+    assert result.allowed is False
+    assert result.sql is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH recent AS (SELECT id, status FROM orders) SELECT recent.status FROM recent",
+        "SELECT s.status FROM (SELECT id, status FROM orders) s",
+        "SELECT id FROM orders WHERE status = 'update'",
+        "SELECT id FROM orders WHERE status = 'DO Logistics'",
+        "SELECT id FROM orders UNION SELECT id FROM shipments",
+    ],
+)
+def test_allows_normal_read_queries(sql: str) -> None:
+    assert_allowed(sql)
+
+
 def test_rejects_qualified_select_star() -> None:
     assert_rejected(
         "SELECT o.* FROM orders o",

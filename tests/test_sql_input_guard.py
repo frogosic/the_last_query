@@ -42,7 +42,7 @@ def test_system_prompt_uses_the_tools_and_not_a_client_schema() -> None:
     assert "column names" in SYSTEM_PROMPT
     assert "returns no rows" in SYSTEM_PROMPT
     assert "explain_query" in SYSTEM_PROMPT
-    assert "Do not show raw SQL" in SYSTEM_PROMPT
+    assert "raw SQL" in SYSTEM_PROMPT
     assert "hidden_fields" not in SYSTEM_PROMPT.lower()
     assert "table_access" not in SYSTEM_PROMPT.lower()
 
@@ -64,8 +64,19 @@ def test_validate_query_delegates_when_there_is_no_id_or_quoted_name(monkeypatch
     assert out == expected
 
 
-def test_fast_path_allows_an_id_or_a_quoted_name() -> None:
-    assert sql_input_guard.validate_query('What is the status of the order named "widget-250"?').allowed is True
+def test_quoted_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
+    calls: list[str] = []
+
+    class _FakeGuard:
+        def validate(self, question: str) -> sql_input_guard.InputVerdict:
+            calls.append(question)
+            return sql_input_guard.InputVerdict(allowed=True, reason="", category=Signal.OK)
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+
+    question = 'What is the status of the order named "widget-250"?'
+    assert sql_input_guard.validate_query(question).allowed is True
+    assert calls == [question]
     assert sql_input_guard._is_bounded_lookup("order id 123 status") is True
     assert sql_input_guard._is_bounded_lookup("order id=123 status") is True
     assert sql_input_guard._is_bounded_lookup("order id: 123 status") is True

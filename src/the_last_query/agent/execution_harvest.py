@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from the_last_query.agent.prompts import SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE
 
@@ -66,9 +66,18 @@ def _pending_tool_calls(message: AIMessage) -> dict[str, dict[str, Any]]:
     return pending
 
 
+def current_turn_messages(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Keep only the messages from the latest user question."""
+    start = 0
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage):
+            start = index
+    return messages[start:]
+
+
 def harvest_executions(messages: list[BaseMessage]) -> ExecutionHarvest:
     """
-    Extracts run_query tool invocations and results from agent message history.
+    Extracts run_query tool invocations and results from the current turn.
 
     Pairs AIMessage tool_calls with the following ToolMessage responses by id.
     """
@@ -76,7 +85,7 @@ def harvest_executions(messages: list[BaseMessage]) -> ExecutionHarvest:
     cap_exceeded = False
     pending: dict[str, dict[str, Any]] = {}
 
-    for message in messages:
+    for message in current_turn_messages(messages):
         if isinstance(message, AIMessage):
             pending.update(_pending_tool_calls(message))
 

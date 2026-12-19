@@ -57,7 +57,8 @@ class QueryConnection:
     def __init__(self, pool: QueryPool) -> None:
         self.pool = pool
 
-    def transaction(self) -> FakeTransaction:
+    def transaction(self, readonly: bool = False) -> FakeTransaction:
+        self.pool.readonly_flags.append(readonly)
         return FakeTransaction()
 
     async def execute(self, query: str, *args: object) -> str:
@@ -108,6 +109,7 @@ class QueryPool:
     def __init__(self, *, raise_on_execute: bool = False, error_message: str = "raw database error") -> None:
         self.connect_count = 0
         self.executed_statements: list[str] = []
+        self.readonly_flags: list[bool] = []
         self.raise_on_execute = raise_on_execute
         self.error_message = error_message
 
@@ -436,6 +438,7 @@ async def test_run_query_uses_validated_sql_and_drops_hidden_columns(monkeypatch
     result = await run_query.ainvoke({"sql": "  SELECT id, status FROM orders;  "})  # type: ignore[attr-defined]
 
     executed_sql = "\n".join(pool.executed_statements)
+    assert pool.readonly_flags == [True]
     assert "SET LOCAL search_path = public" in executed_sql
     assert "SET LOCAL statement_timeout = '5000'" in executed_sql
     assert "SELECT * FROM (SELECT id, status FROM orders) AS _q LIMIT 3" in executed_sql

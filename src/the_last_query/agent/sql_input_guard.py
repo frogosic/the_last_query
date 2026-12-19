@@ -97,10 +97,6 @@ _sql_input_guard = LlmInputGuard(
 
 def validate_query(question: str) -> InputVerdict:
     """Validate a question before it reaches the SQL agent."""
-    if _is_bounded_lookup(question):
-        logger.info("input guard fast-path allow: bounded id or quoted-name lookup")
-        return InputVerdict(allowed=True, reason="", category=Signal.OK)
-
     return resolve_verdict(_sql_input_guard.validate(question))
 
 

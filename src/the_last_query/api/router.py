@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from time import perf_counter
 from typing import Annotated
@@ -132,7 +133,7 @@ async def _execute_query(
         raise _http_error(exc) from exc
 
     try:
-        verdict = validate_query(request.question)
+        verdict = await asyncio.to_thread(validate_query, request.question)
     except Exception:
         await _record_failure(conversations, caller, request, reserved)
         raise
