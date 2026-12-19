@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from the_last_query.config import LLMProvider, get_settings
@@ -23,10 +24,11 @@ def example_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def test_example_registry_resolves_balanced() -> None:
+    primary = yaml.safe_load(EXAMPLE_MODELS.read_text())["models"]["balanced_primary"]
     config = registry.get_llm_config()
 
-    assert config.provider == LLMProvider.ANTHROPIC
-    assert config.model == "claude-haiku-5-5"
+    assert config.provider == LLMProvider(primary["provider"])
+    assert config.model == primary["id"]
     assert config.max_tokens == 4096
     assert config.streaming is False
     assert config.requires_tools is True
