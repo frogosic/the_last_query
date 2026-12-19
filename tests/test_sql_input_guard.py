@@ -39,6 +39,8 @@ def test_system_prompt_uses_the_tools_and_not_a_client_schema() -> None:
     from the_last_query.agent.prompts import SYSTEM_PROMPT
 
     assert "search_allowed_tables" in SYSTEM_PROMPT
+    assert "column names" in SYSTEM_PROMPT
+    assert "returns no rows" in SYSTEM_PROMPT
     assert "explain_query" in SYSTEM_PROMPT
     assert "Do not show raw SQL" in SYSTEM_PROMPT
     assert "merchant" not in SYSTEM_PROMPT.lower()

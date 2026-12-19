@@ -99,8 +99,18 @@ def _normalize_search_token(keyword: str) -> str:
     return keyword.strip().lower().replace(" ", "_").replace("-", "_")
 
 
-def search_allowed_tables(keywords: list[str], *, limit: int = 25) -> list[str]:
-    """Return allowed table names containing all keyword tokens."""
+def _table_matches(name: str, tokens: list[str], columns: list[str]) -> bool:
+    haystacks = [name, *(column.lower() for column in columns)]
+    return all(any(token in haystack for haystack in haystacks) for token in tokens)
+
+
+def search_allowed_tables(
+    keywords: list[str],
+    *,
+    columns_by_table: dict[str, list[str]] | None = None,
+    limit: int = 25,
+) -> list[str]:
+    """Return allowed tables whose names or visible columns contain every keyword."""
     tokens = [_normalize_search_token(keyword) for keyword in keywords]
     tokens = [token for token in tokens if token]
 
@@ -108,7 +118,10 @@ def search_allowed_tables(keywords: list[str], *, limit: int = 25) -> list[str]:
         return []
 
     config = load_table_config()
+    visible_columns = columns_by_table or {}
     matches = [
-        name for name, rule in sorted(config.items()) if rule.allowed and all(token in name for token in tokens)
+        name
+        for name, rule in sorted(config.items())
+        if rule.allowed and _table_matches(name, tokens, visible_columns.get(name, []))
     ]
     return matches[:limit]
