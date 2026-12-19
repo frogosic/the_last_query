@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from the_last_query import main as app_main
 from the_last_query.agent.analysis_schemas import AnalysisStatus, SqlAnalysisPayload
 from the_last_query.agent.runner import SQLAgentResult
 from the_last_query.agent.signals import Signal
@@ -77,10 +78,15 @@ def _allow(question: str):
     return type("Verdict", (), {"allowed": True, "reason": "", "category": Signal.OK})()
 
 
+async def _ready() -> None:
+    return None
+
+
 @pytest.fixture
 def api(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, Caller, FakeConversations]]:
-    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
-    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
     get_settings.cache_clear()
     caller = _caller()
     conversations = FakeConversations()
@@ -142,8 +148,9 @@ def test_rejected_input_is_400(
 def test_locked_caller_is_403_before_the_model_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
-    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
     get_settings.cache_clear()
     called = False
 
@@ -209,8 +216,9 @@ def test_store_failure_is_503(api: tuple[TestClient, Caller, FakeConversations])
 
 
 def test_bearer_token_is_required_only_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("APP_DATABASE_URL", raising=False)
+    monkeypatch.setenv("APP_DATABASE_URL", "")
     monkeypatch.setenv("API_TOKEN", "local-token")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
     get_settings.cache_clear()
     monkeypatch.setattr(api_router, "validate_query", _allow)
     monkeypatch.setattr(api_router, "run_agent_query", _async_result)

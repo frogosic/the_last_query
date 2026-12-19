@@ -1,0 +1,33 @@
+services:
+  app-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: the_last_query
+      POSTGRES_PASSWORD: the_last_query
+      POSTGRES_DB: the_last_query
+    volumes:
+      - app-db:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql
+    ports:
+      - "5433:5432"
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      APP_DATABASE_URL: postgresql://the_last_query:the_last_query@app-db:5432/the_last_query
+      TABLE_ACCESS_PATH: examples/table_access.yaml
+      MODELS_PATH: examples/models.yml
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      API_TOKEN: ${API_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - app-db
+
+volumes:
+  app-db:

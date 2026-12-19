@@ -1,0 +1,120 @@
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from the_last_query.agent import table_config
+from the_last_query.config import get_settings
+from the_last_query.main import create_app
+from the_last_query.startup import verify_runtime
+
+EXAMPLE_POLICY = Path(__file__).resolve().parents[1] / "examples" / "table_access.yaml"
+
+
+class _FakeConnection:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    async def fetchval(self, query: str) -> int:
+        self.queries.append(query)
+        return 1
+
+
+class _Acquire:
+    def __init__(self, connection: _FakeConnection) -> None:
+        self._connection = connection
+
+    async def __aenter__(self) -> _FakeConnection:
+        return self._connection
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
+class _FakePool:
+    def __init__(self) -> None:
+        self.connection = _FakeConnection()
+
+    def acquire(self) -> _Acquire:
+        return _Acquire(self.connection)
+
+
+@pytest.fixture(autouse=True)
+def clear_startup_caches(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("TABLE_ACCESS_PATH", str(EXAMPLE_POLICY))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://readonly:readonly@localhost:5432/app")
+    get_settings.cache_clear()
+    table_config.load_table_config.cache_clear()
+    yield
+    get_settings.cache_clear()
+    table_config.load_table_config.cache_clear()
+
+
+async def test_verify_runtime_loads_the_allowlist_and_pings_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = _FakePool()
+
+    async def _init() -> _FakePool:
+        return pool
+
+    monkeypatch.setattr("the_last_query.startup.init_db_pool", _init)
+
+    await verify_runtime()
+
+    assert pool.connection.queries == ["SELECT 1"]
+    assert table_config.is_table_allowed("orders") is True
+
+
+async def test_verify_runtime_requires_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "  ")
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL is not set"):
+        await verify_runtime()
+
+
+async def test_verify_runtime_requires_a_readable_allowlist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TABLE_ACCESS_PATH", str(tmp_path / "missing.yaml"))
+    get_settings.cache_clear()
+    table_config.load_table_config.cache_clear()
+
+    with pytest.raises(FileNotFoundError):
+        await verify_runtime()
+
+
+async def test_verify_runtime_rejects_an_invalid_allowlist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = tmp_path / "table_access.yaml"
+    path.write_text("tables: []\n")
+    monkeypatch.setenv("TABLE_ACCESS_PATH", str(path))
+    get_settings.cache_clear()
+    table_config.load_table_config.cache_clear()
+
+    with pytest.raises(ValueError, match="key 'tables' must be a mapping"):
+        await verify_runtime()
+
+
+async def test_verify_runtime_fails_when_the_database_login_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _init() -> _FakePool:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr("the_last_query.startup.init_db_pool", _init)
+
+    with pytest.raises(OSError, match="connection refused"):
+        await verify_runtime()
+
+
+def test_startup_stops_the_server_when_runtime_checks_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _fail() -> None:
+        raise RuntimeError("DATABASE_URL is not set")
+
+    monkeypatch.setattr("the_last_query.main.verify_runtime", _fail)
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL is not set"):
+        with TestClient(create_app()):
+            pass
+
+    get_settings.cache_clear()

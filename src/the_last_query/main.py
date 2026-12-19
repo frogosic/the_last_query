@@ -10,40 +10,46 @@ from the_last_query.config import get_settings
 from the_last_query.conversations.callers import PostgresCallerRepository
 from the_last_query.conversations.postgres import PostgresSqlConversationRepository
 from the_last_query.conversations.service import SqlConversationService
+from the_last_query.db.pool import close_db_pool
 from the_last_query.db.transactions import PostgresTransactionManager
 from the_last_query.request_context import request_id_for_response, reset_request_id, set_request_id
+from the_last_query.startup import verify_runtime
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     tx: PostgresTransactionManager | None = None
-    if settings.app_database_url:
-        tx = await PostgresTransactionManager.create(
-            settings.app_database_url,
-            min_size=settings.app_db_pool_min_size,
-            max_size=settings.app_db_pool_max_size,
-            max_inactive_connection_lifetime=settings.app_db_pool_max_inactive_connection_lifetime,
-            acquire_timeout=settings.app_db_pool_acquire_timeout,
-            command_timeout=settings.app_db_command_timeout,
-        )
-        callers = PostgresCallerRepository()
-        app.state.tx = tx
-        app.state.callers = callers
-        app.state.conversations = SqlConversationService(
-            conversation_repository=PostgresSqlConversationRepository(),
-            caller_repository=callers,
-            tx_manager=tx,
-            request_id=request_id_for_response,
-        )
-        async with tx.transaction() as ctx:
-            await ctx.connection.execute(
-                "INSERT INTO callers (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-                settings.caller_id,
+    try:
+        await verify_runtime()
+        if settings.app_database_url:
+            tx = await PostgresTransactionManager.create(
+                settings.app_database_url,
+                min_size=settings.app_db_pool_min_size,
+                max_size=settings.app_db_pool_max_size,
+                max_inactive_connection_lifetime=settings.app_db_pool_max_inactive_connection_lifetime,
+                acquire_timeout=settings.app_db_pool_acquire_timeout,
+                command_timeout=settings.app_db_command_timeout,
             )
-    yield
-    if tx is not None:
-        await tx.close()
+            callers = PostgresCallerRepository()
+            app.state.tx = tx
+            app.state.callers = callers
+            app.state.conversations = SqlConversationService(
+                conversation_repository=PostgresSqlConversationRepository(),
+                caller_repository=callers,
+                tx_manager=tx,
+                request_id=request_id_for_response,
+            )
+            async with tx.transaction() as ctx:
+                await ctx.connection.execute(
+                    "INSERT INTO callers (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
+                    settings.caller_id,
+                )
+        yield
+    finally:
+        if tx is not None:
+            await tx.close()
+        await close_db_pool()
 
 
 async def request_id_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:

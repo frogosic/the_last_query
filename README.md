@@ -34,11 +34,27 @@ Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias
 
 `CALLER_ID` is the single operator. Startup inserts that caller when the row is missing.
 
+Startup also loads `TABLE_ACCESS_PATH` and opens `DATABASE_URL`. The process exits if the file is missing or invalid, or if that database login fails.
+
 Start the app:
 
 ```bash
 uv run uvicorn the_last_query.main:app --reload
 ```
+
+## Docker
+
+Compose starts the app database, applies `migrations/001_init.sql` on the first start, and runs the server. The database under investigation stays outside Compose.
+
+If that database is on this machine, point `DATABASE_URL` at `host.docker.internal` instead of `localhost`. Set `ANTHROPIC_API_KEY` for the Haiku primary model. The default Compose file uses `examples/table_access.yaml`. To run with another allowlist, copy those overrides into `docker-compose.yml` before you start the app.
+
+```bash
+export DATABASE_URL=postgresql://readonly:readonly@host.docker.internal:5432/app
+export ANTHROPIC_API_KEY=...
+docker compose up --build
+```
+
+The API is then at `http://127.0.0.1:8000`. The app database is published on port `5433` if you need to inspect it. A later `docker compose up` does not re-run the migration, because the database volume already exists.
 
 ## Authentication
 
