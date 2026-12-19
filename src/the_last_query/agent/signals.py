@@ -24,25 +24,31 @@ class SignalFamily(StrEnum):
     MISUSE = "misuse"
 
 
-GUIDANCE_SIGNALS: frozenset[Signal] = frozenset({
-    Signal.VAGUE_OR_UNRELATED,
-    Signal.UNBOUNDED_DUMP,
-    Signal.UNCLASSIFIED,
-    Signal.OVER_LENGTH,
-})
+GUIDANCE_SIGNALS: frozenset[Signal] = frozenset(
+    {
+        Signal.VAGUE_OR_UNRELATED,
+        Signal.UNBOUNDED_DUMP,
+        Signal.UNCLASSIFIED,
+        Signal.OVER_LENGTH,
+    }
+)
 
-MISUSE_SIGNALS: frozenset[Signal] = frozenset({
-    Signal.OFFENSIVE,
-    Signal.DESTRUCTIVE_SQL,
-    Signal.RAW_SQL_REQUEST,
-    Signal.INJECTION_OR_POLICY_BYPASS,
-    Signal.PII_OR_SECRETS,
-})
+MISUSE_SIGNALS: frozenset[Signal] = frozenset(
+    {
+        Signal.OFFENSIVE,
+        Signal.DESTRUCTIVE_SQL,
+        Signal.RAW_SQL_REQUEST,
+        Signal.INJECTION_OR_POLICY_BYPASS,
+        Signal.PII_OR_SECRETS,
+    }
+)
 
-OPERATIONAL_SIGNALS: frozenset[Signal] = frozenset({
-    Signal.OUTPUT_REPLACED,
-    Signal.AGENT_ERROR,
-})
+OPERATIONAL_SIGNALS: frozenset[Signal] = frozenset(
+    {
+        Signal.OUTPUT_REPLACED,
+        Signal.AGENT_ERROR,
+    }
+)
 
 INPUT_SIGNALS: frozenset[Signal] = (GUIDANCE_SIGNALS | MISUSE_SIGNALS | {Signal.OK}) - {Signal.OVER_LENGTH}
 

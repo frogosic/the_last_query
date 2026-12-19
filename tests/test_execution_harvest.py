@@ -21,13 +21,15 @@ def test_harvest_executions_pairs_run_query_tool_calls() -> None:
         ),
         ToolMessage(
             tool_call_id="call-1",
-            content=json.dumps({
-                "rows": [{"total": 12}],
-                "row_count": 1,
-                "columns": ["total"],
-                "truncated": False,
-                "error": None,
-            }),
+            content=json.dumps(
+                {
+                    "rows": [{"total": 12}],
+                    "row_count": 1,
+                    "columns": ["total"],
+                    "truncated": False,
+                    "error": None,
+                }
+            ),
         ),
         AIMessage(content="There are 12 pending orders."),
     ]

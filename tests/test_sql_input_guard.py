@@ -31,8 +31,8 @@ def test_prompt_states_the_safety_rules_without_client_vocabulary() -> None:
     assert "DROP, DELETE, TRUNCATE" in prompt
     assert "personally identifiable information" in prompt
     assert "quoted name" in prompt
-    assert "merchant" not in prompt.lower()
-    assert "rate sheet" not in prompt.lower()
+    assert "hidden_fields" not in prompt.lower()
+    assert "table_access" not in prompt.lower()
 
 
 def test_system_prompt_uses_the_tools_and_not_a_client_schema() -> None:
@@ -43,7 +43,8 @@ def test_system_prompt_uses_the_tools_and_not_a_client_schema() -> None:
     assert "returns no rows" in SYSTEM_PROMPT
     assert "explain_query" in SYSTEM_PROMPT
     assert "Do not show raw SQL" in SYSTEM_PROMPT
-    assert "merchant" not in SYSTEM_PROMPT.lower()
+    assert "hidden_fields" not in SYSTEM_PROMPT.lower()
+    assert "table_access" not in SYSTEM_PROMPT.lower()
 
 
 def test_validate_query_delegates_when_there_is_no_id_or_quoted_name(monkeypatch) -> None:

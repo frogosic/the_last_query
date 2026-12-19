@@ -25,10 +25,10 @@ def test_example_policy_allows_two_tables_and_hides_email() -> None:
     assert set(config) == {"orders", "shipments"}
     assert table_config.is_table_allowed("orders") is True
     assert table_config.is_table_allowed("shipments") is True
-    assert table_config.is_table_allowed("payments") is False
+    assert table_config.is_table_allowed("archive") is False
     assert table_config.get_hidden_fields("orders") == {"email"}
     assert table_config.get_hidden_fields("shipments") == set()
-    assert table_config.get_hidden_fields("payments") == set()
+    assert table_config.get_hidden_fields("archive") == set()
 
 
 def test_search_allowed_tables_matches_case_and_spaces() -> None:

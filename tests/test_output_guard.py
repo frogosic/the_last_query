@@ -25,7 +25,7 @@ def hidden_field_policy(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         "shipments": SimpleNamespace(
             hidden_fields=[
-                SimpleNamespace(field="account_number"),
+                SimpleNamespace(field="private_ref"),
             ],
         ),
     }
@@ -107,7 +107,7 @@ def test_blocks_raw_sql_in_public_answer(answer: str) -> None:
         "The email field appears to be missing.",
         "The phone field appears to be missing.",
         "The secret_note contains extra detail.",
-        "The account_number is available.",
+        "The private_ref is available.",
     ],
 )
 def test_blocks_hidden_field_names(answer: str) -> None:
@@ -185,10 +185,10 @@ def test_restricted_output_terms_include_static_and_hidden_fields() -> None:
     terms = output_guard._restricted_output_terms()
     assert "ssn" in terms
     assert "raw provider response" in terms
-    assert "account_number" in terms
+    assert "private_ref" in terms
     assert "email" in terms
-    assert "tu_response" not in terms
-    assert "socure_response" not in terms
+    assert "provider_response" not in terms
+    assert "external_payload" not in terms
 
 
 def test_restricted_term_does_not_match_inside_a_longer_identifier() -> None:

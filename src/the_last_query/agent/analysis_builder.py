@@ -264,7 +264,7 @@ def _is_int_string(value: str) -> bool:
 def _is_decimal_string(value: str) -> bool:
     try:
         Decimal(value)
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         return False
     return True
 

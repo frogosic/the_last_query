@@ -247,11 +247,13 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
             if referenced_column in get_hidden_fields(referenced_table):
                 continue
 
-            safe_relationships.append({
-                "column": str(row["column_name"]),
-                "references_table": str(row["referenced_table"]),
-                "references_column": str(row["referenced_column"]),
-            })
+            safe_relationships.append(
+                {
+                    "column": str(row["column_name"]),
+                    "references_table": str(row["referenced_table"]),
+                    "references_column": str(row["referenced_column"]),
+                }
+            )
 
         return safe_relationships
 
