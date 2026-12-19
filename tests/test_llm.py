@@ -26,7 +26,7 @@ def test_example_registry_resolves_balanced() -> None:
     config = registry.get_llm_config()
 
     assert config.provider == LLMProvider.ANTHROPIC
-    assert config.model == "replace-with-primary-model-id"
+    assert config.model == "claude-haiku-5-5"
     assert config.max_tokens == 4096
     assert config.streaming is False
     assert config.requires_tools is True
@@ -157,7 +157,7 @@ def test_missing_registry_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 
 
 def test_anthropic_client_requires_an_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     get_settings.cache_clear()
     spec = registry.ModelSpec(
         name="primary",
@@ -238,8 +238,8 @@ def test_unused_provider_key_is_not_required(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_called_provider_requires_its_own_key(monkeypatch: pytest.MonkeyPatch) -> None:
     constructed: list[str] = []
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     get_settings.cache_clear()
     monkeypatch.setattr(
         registry,

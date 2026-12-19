@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+.cursorignore
+docker-compose.local.yml
+table_access.yaml
+.pytest_cache
+.mypy_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+dist
+*.egg-info
