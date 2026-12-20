@@ -10,7 +10,7 @@ The model is not the security boundary. SQL is checked before it runs. Hidden fi
 
 ## Architecture
 
-1. The input guard rejects unbounded dumps, raw SQL, writes, personal data, and secrets.
+1. The input guard rejects unbounded dumps, raw SQL, writes, personal data, and secrets. A lookup of one record by ID or quoted name is allowed, even if the guard model calls that lookup vague. A follow-up may refer to the record identified in an earlier approved question on the same session.
 2. The model may call table search, schema lookup, foreign keys, `EXPLAIN`, and `run_query`.
 3. Table search matches allowed table names and visible column names. Hidden columns are ignored.
 4. The SQL validator allows one read-only `SELECT` in `public` against the allowlist.
@@ -40,6 +40,10 @@ The model is not the security boundary. SQL is checked before it runs. Hidden fi
 | `QUERY_TIMEOUT_SECONDS` | Statement timeout. Default `120`. |
 | `QUESTION_TIMEOUT_SECONDS` | Whole-question budget. Default `240`. |
 | `QUESTION_RECORD_RESERVE_SECONDS` | Time kept back to record the outcome. Default `5`. |
+| `CONVERSATION_MAX_CALLS_PER_MINUTE` | Call cap per minute. Default `60`. |
+| `CONVERSATION_MAX_CALLS_PER_DAY` | Call cap per day. Default `1000`. |
+| `CONVERSATION_MAX_OPEN` | Open conversations. Default `100`. |
+| `CONVERSATION_MAX_TURNS` | Turns in one conversation. Default `200`. |
 | `API_TOKEN` | Optional bearer token for every route. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Required only when that provider is called. |
 | `OLLAMA_BASE_URL` | Local Ollama endpoint. Default `http://localhost:11434`. |
@@ -107,7 +111,7 @@ Application checks are not a substitute for database permissions.
 ## Limitations
 
 - The agent answers one bounded question at a time. It does not run writes, dumps, or raw SQL.
-- Follow-up context comes from approved live turns on the internal conversation id. At most 8 turns and 8000 characters are sent. Tool messages stay on the current turn. Audit rows are not model context. Deletion, idle expiry, and session-label reuse start fresh.
+- Follow-up context comes from approved live turns on the internal conversation id. At most 8 turns and 8000 characters are sent to the agent. The input guard sees the earlier approved questions from that same session. Tool messages stay on the current turn. Audit rows are not model context. Deletion, idle expiry, and session-label reuse start fresh.
 - One question has a whole-question deadline. A model call that finishes after that budget is discarded. Some providers may keep working after the wait is cancelled.
 - Only tables listed with `allowed: true` are readable.
 - Hidden fields are omitted even when a query asks for them, including whole-row references.
@@ -134,10 +138,10 @@ A question is stored in the app database with its public answer. Logs keep the o
 
 ## Limits
 
-Defaults live in `src/the_last_query/conversations/limits.py`.
+Defaults live in `src/the_last_query/conversations/limits.py`. Override them with the conversation environment variables above.
 
-- 5 calls a minute and 30 a day, counted from the audit table
-- 50 turns in one conversation and 20 open conversations
+- 60 calls a minute and 1000 a day, counted from the audit table
+- 200 turns in one conversation and 100 open conversations
 - Live conversations idle for 14 days are deleted for an active caller
 - A reserved turn still unfinished after 10 minutes is closed as `agent_error` on the next call. The audit row stays. A completed turn is not overwritten.
 - The fifth misuse signal in seven days sets the caller to `locked`

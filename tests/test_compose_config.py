@@ -52,3 +52,7 @@ def test_compose_binds_local_ports_and_passes_question_budgets() -> None:
     assert isinstance(environment, dict)
     assert environment["QUESTION_TIMEOUT_SECONDS"] == "240"
     assert environment["QUESTION_RECORD_RESERVE_SECONDS"] == "5"
+    assert environment["CONVERSATION_MAX_CALLS_PER_MINUTE"] == "60"
+    assert environment["CONVERSATION_MAX_CALLS_PER_DAY"] == "1000"
+    assert environment["CONVERSATION_MAX_OPEN"] == "100"
+    assert environment["CONVERSATION_MAX_TURNS"] == "200"

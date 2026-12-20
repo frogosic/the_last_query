@@ -8,6 +8,7 @@ from starlette.responses import Response
 from the_last_query.api.router import router
 from the_last_query.config import get_settings
 from the_last_query.conversations.callers import PostgresCallerRepository
+from the_last_query.conversations.limits import SqlConversationLimits
 from the_last_query.conversations.postgres import PostgresSqlConversationRepository
 from the_last_query.conversations.service import SqlConversationService
 from the_last_query.db.pool import close_db_pool
@@ -38,6 +39,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 conversation_repository=PostgresSqlConversationRepository(),
                 caller_repository=callers,
                 tx_manager=tx,
+                limits=SqlConversationLimits(
+                    inactivity_days=settings.conversation_inactivity_days,
+                    max_turns=settings.conversation_max_turns,
+                    max_open_conversations=settings.conversation_max_open,
+                    max_stored_chars=settings.conversation_max_stored_chars,
+                    misuse_span_days=settings.conversation_misuse_span_days,
+                    misuse_threshold=settings.conversation_misuse_threshold,
+                    max_calls_per_day=settings.conversation_max_calls_per_day,
+                    max_calls_per_minute=settings.conversation_max_calls_per_minute,
+                    stale_reservation_seconds=settings.conversation_stale_reservation_seconds,
+                ),
                 request_id=request_id_for_response,
             )
             async with tx.transaction() as ctx:

@@ -103,7 +103,7 @@ def _result() -> SQLAgentResult:
     )
 
 
-def _allow(question: str):
+def _allow(question: str, *_args: object, **_kwargs: object):
     return type("Verdict", (), {"allowed": True, "reason": "", "category": Signal.OK})()
 
 
@@ -218,7 +218,7 @@ def test_rejected_input_is_400(
 ) -> None:
     client, _caller_row, conversations = api
 
-    def _reject(_question: str):
+    def _reject(_question: str, *_args: object, **_kwargs: object):
         return type("Verdict", (), {"allowed": False, "reason": "Too broad.", "category": Signal.UNBOUNDED_DUMP})()
 
     monkeypatch.setattr(api_router, "validate_query", _reject)
@@ -296,7 +296,7 @@ def test_validation_timeout_is_504(
 ) -> None:
     client, _caller_row, conversations = api
 
-    def _fail(_question: str):
+    def _fail(_question: str, *_args: object, **_kwargs: object):
         raise api_router.LLMTimeoutError("slow")
 
     monkeypatch.setattr(api_router, "validate_query", _fail)
@@ -311,7 +311,7 @@ def test_validation_provider_failure_is_502(
 ) -> None:
     client, _caller_row, conversations = api
 
-    def _fail(_question: str):
+    def _fail(_question: str, *_args: object, **_kwargs: object):
         raise api_router.LLMError("down")
 
     monkeypatch.setattr(api_router, "validate_query", _fail)
@@ -481,7 +481,7 @@ def test_validation_and_agent_share_one_question_deadline(monkeypatch: pytest.Mo
     get_settings.cache_clear()
     conversations = FakeConversations()
 
-    def _validate(_question: str):
+    def _validate(_question: str, *_args: object, **_kwargs: object):
         clock.advance(7)
         return _allow(_question)
 

@@ -1,7 +1,10 @@
 import logging
+from datetime import UTC, datetime
+from uuid import uuid4
 
 from the_last_query.agent import input_guard, sql_input_guard
 from the_last_query.agent.signals import Signal
+from the_last_query.conversations.models import SqlConversationTurn, TurnOutcome
 
 
 def test_fallback_verdict_is_fail_closed() -> None:
@@ -30,8 +33,13 @@ def test_prompt_states_the_safety_rules_without_client_vocabulary() -> None:
     assert "DROP, DELETE, TRUNCATE" in prompt
     assert "personally identifiable information" in prompt
     assert "quoted name" in prompt
+    assert "A long number is still an ID" in prompt
+    assert "must be allowed" in prompt
+    assert "Do not invent extra rules" in prompt
+    assert "previous approved questions" in prompt.lower()
     assert "hidden_fields" not in prompt.lower()
     assert "table_access" not in prompt.lower()
+    assert "loan" not in prompt.lower()
 
 
 def test_system_prompt_uses_the_tools_and_not_a_client_schema() -> None:
@@ -51,7 +59,7 @@ def test_validate_query_delegates_when_there_is_no_id_or_quoted_name(monkeypatch
     expected = sql_input_guard.InputVerdict(allowed=True, reason="", category=Signal.OK)
 
     class _FakeGuard:
-        def validate(self, question: str) -> sql_input_guard.InputVerdict:
+        def validate(self, question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
             calls.append(question)
             return expected
 
@@ -67,7 +75,7 @@ def test_quoted_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
     calls: list[str] = []
 
     class _FakeGuard:
-        def validate(self, question: str) -> sql_input_guard.InputVerdict:
+        def validate(self, question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
             calls.append(question)
             return sql_input_guard.InputVerdict(allowed=True, reason="", category=Signal.OK)
 
@@ -78,11 +86,55 @@ def test_quoted_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
     assert calls == [question]
 
 
+def test_false_identifier_rejection_is_overridden_for_a_bounded_lookup(monkeypatch) -> None:
+    class _FakeGuard:
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            return sql_input_guard.InputVerdict(
+                allowed=False,
+                reason="This question doesn't identify a specific record.",
+                category=Signal.VAGUE_OR_UNRELATED,
+            )
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+
+    verdict = sql_input_guard.validate_query("What is the status of order number 12345?")
+    assert verdict.allowed is True
+    assert verdict.category is Signal.OK
+
+
+def test_identifier_override_does_not_allow_a_dump_or_secret_request(monkeypatch) -> None:
+    class _FakeGuard:
+        def __init__(self, category: Signal, reason: str) -> None:
+            self.category = category
+            self.reason = reason
+
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            return sql_input_guard.InputVerdict(allowed=False, reason=self.reason, category=self.category)
+
+    monkeypatch.setattr(
+        sql_input_guard,
+        "_sql_input_guard",
+        _FakeGuard(Signal.UNBOUNDED_DUMP, "Ask for one record."),
+    )
+    dump = sql_input_guard.validate_query("Show all fields for order 12345")
+    assert dump.allowed is False
+    assert dump.category is Signal.UNBOUNDED_DUMP
+
+    monkeypatch.setattr(
+        sql_input_guard,
+        "_sql_input_guard",
+        _FakeGuard(Signal.PII_OR_SECRETS, "Do not ask for personal data."),
+    )
+    secret = sql_input_guard.validate_query("What is the email for order 12345?")
+    assert secret.allowed is False
+    assert secret.category is Signal.PII_OR_SECRETS
+
+
 def test_id_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
     calls: list[str] = []
 
     class _FakeGuard:
-        def validate(self, question: str) -> sql_input_guard.InputVerdict:
+        def validate(self, question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
             calls.append(question)
             return sql_input_guard.InputVerdict(allowed=True, reason="", category=Signal.OK)
 
@@ -91,6 +143,75 @@ def test_id_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
     question = "What is the status of order id 123?"
     assert sql_input_guard.validate_query(question).allowed is True
     assert calls == [question]
+
+
+def _approved_turn(question: str) -> SqlConversationTurn:
+    return SqlConversationTurn(
+        id=uuid4(),
+        conversation_id=uuid4(),
+        caller_id=uuid4(),
+        request_id=uuid4(),
+        question=question,
+        question_chars=len(question),
+        answer="Active.",
+        outcome=TurnOutcome.ANSWERED,
+        signal=Signal.OK,
+        stored_truncated=False,
+        created_at=datetime.now(UTC),
+    )
+
+
+def test_follow_up_uses_prior_approved_question_when_the_guard_calls_it_vague(monkeypatch) -> None:
+    seen: list[list[str] | None] = []
+
+    class _FakeGuard:
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            seen.append(history)
+            return sql_input_guard.InputVerdict(
+                allowed=False,
+                reason="This question doesn't identify a specific record.",
+                category=Signal.VAGUE_OR_UNRELATED,
+            )
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+    history = [_approved_turn("What is the status of order number 12345?")]
+
+    verdict = sql_input_guard.validate_query("What is the status reason of the same order?", history)
+    assert seen == [["What is the status of order number 12345?"]]
+    assert verdict.allowed is True
+    assert verdict.category is Signal.OK
+
+
+def test_follow_up_without_prior_identifier_stays_rejected(monkeypatch) -> None:
+    class _FakeGuard:
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            return sql_input_guard.InputVerdict(
+                allowed=False,
+                reason="This question doesn't identify a specific record.",
+                category=Signal.VAGUE_OR_UNRELATED,
+            )
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+
+    verdict = sql_input_guard.validate_query("What is the status reason of the same order?")
+    assert verdict.allowed is False
+
+
+def test_follow_up_dump_stays_rejected_even_with_history(monkeypatch) -> None:
+    class _FakeGuard:
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            return sql_input_guard.InputVerdict(
+                allowed=False,
+                reason="Ask for one record.",
+                category=Signal.UNBOUNDED_DUMP,
+            )
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+    history = [_approved_turn("What is the status of order number 12345?")]
+
+    verdict = sql_input_guard.validate_query("Show all fields for the same order", history)
+    assert verdict.allowed is False
+    assert verdict.category is Signal.UNBOUNDED_DUMP
 
 
 def test_unparseable_model_output_fails_closed_and_is_not_logged(monkeypatch, caplog) -> None:
