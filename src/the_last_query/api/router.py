@@ -33,7 +33,7 @@ from the_last_query.conversations.callers import Caller, CallerStatus
 from the_last_query.conversations.errors import NotFoundError
 from the_last_query.conversations.models import SqlConversationTurn, TurnOutcome
 from the_last_query.conversations.service import ReservedCall, SqlConversationError, SqlConversationService
-from the_last_query.deadline import question_deadline, raise_if_expired, remaining_or_none
+from the_last_query.deadline import question_deadline, raise_if_expired, remaining_seconds
 from the_last_query.llm.errors import LLMError, LLMTimeoutError, LLMUnavailableError
 from the_last_query.log_text import sanitize_for_log
 
@@ -126,8 +126,17 @@ async def _record_failure(
 _GENERIC_FAILURE = "The request could not be completed."
 
 
+def _close_awaitable(awaitable: Awaitable[object]) -> None:
+    close = getattr(awaitable, "close", None)
+    if callable(close):
+        close()
+
+
 async def _await_with_deadline[T](awaitable: Awaitable[T]) -> T:
-    remaining = remaining_or_none()
+    remaining = remaining_seconds()
+    if remaining is not None and remaining <= 0:
+        _close_awaitable(awaitable)
+        raise LLMTimeoutError("LLM request timed out")
     if remaining is None:
         return await awaitable
     try:
@@ -208,7 +217,8 @@ async def _execute_query(
                 raise HTTPException(status_code=400, detail=verdict.reason)
 
             try:
-                turns = await conversations.approved_history(caller.id, reserved.conversation_id)
+                turns = await _await_with_deadline(conversations.approved_history(caller.id, reserved.conversation_id))
+                raise_if_expired()
                 result = await _await_with_deadline(
                     run_agent_query(
                         question=request.question,

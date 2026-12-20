@@ -1,4 +1,5 @@
 import asyncio
+import warnings
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,11 @@ class FakeConversations:
         self.prepare_error: SqlConversationError | None = None
         self.record_error: SqlConversationError | None = None
         self.history_error: SqlConversationError | None = None
+        self.history_started = asyncio.Event()
+        self.history_release: asyncio.Event | None = None
+        self.history_delay = 0.0
+        self.history_cancelled = False
+        self.history_finished = False
         self.rows: list[SqlConversation] = []
         self.turns: list[SqlConversationTurn] = []
 
@@ -45,6 +51,16 @@ class FakeConversations:
     async def approved_history(self, *_args: object, **_kwargs: object) -> list[object]:
         if self.history_error is not None:
             raise self.history_error
+        self.history_started.set()
+        try:
+            if self.history_release is not None:
+                await self.history_release.wait()
+            elif self.history_delay:
+                await asyncio.sleep(self.history_delay)
+        except asyncio.CancelledError:
+            self.history_cancelled = True
+            raise
+        self.history_finished = True
         return []
 
     async def record(self, *_args: object, **kwargs: object) -> None:
@@ -628,6 +644,115 @@ def test_history_store_failure_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
     with _scripted_app(monkeypatch, conversations, validate=True) as client:
         response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
     assert response.status_code == 503
+    assert conversations.records[0]["outcome"] == "agent_error"
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_blocked_history_read_times_out_and_is_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("QUESTION_TIMEOUT_SECONDS", "0.25")
+    monkeypatch.setenv("QUESTION_RECORD_RESERVE_SECONDS", "0.05")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    conversations = FakeConversations()
+    conversations.history_release = asyncio.Event()
+    agent_started = False
+
+    async def _run(**_kwargs: object) -> SQLAgentResult:
+        nonlocal agent_started
+        agent_started = True
+        return _result()
+
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _run)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(api_router.HTTPException) as timed_out:
+            await asyncio.wait_for(
+                api_router._execute_query(
+                    api_router.QueryRequest(question="How many orders?", session_id="s1"),
+                    get_settings(),
+                    _caller(),
+                    conversations,  # type: ignore[arg-type]
+                ),
+                timeout=2,
+            )
+    assert timed_out.value.status_code == 504
+    assert conversations.history_cancelled is True
+    assert conversations.history_release is not None
+    assert conversations.history_release.is_set() is False
+    assert agent_started is False
+    assert len(conversations.records) == 1
+    assert conversations.records[0]["outcome"] == "agent_error"
+    assert not any("never awaited" in str(item.message) for item in caught)
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("path", ["/api/v1/query", "/api/v1/query/markdown"])
+def test_slow_history_returns_504_without_starting_the_agent(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("QUESTION_TIMEOUT_SECONDS", "0.25")
+    monkeypatch.setenv("QUESTION_RECORD_RESERVE_SECONDS", "0.05")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    conversations = FakeConversations()
+    conversations.history_delay = 1.0
+    agent_started = False
+
+    async def _run(**_kwargs: object) -> SQLAgentResult:
+        nonlocal agent_started
+        agent_started = True
+        return _result()
+
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _run)
+    app = create_app()
+    app.dependency_overrides[get_current_caller] = lambda: _caller()
+    app.dependency_overrides[get_conversation_service] = lambda: conversations
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with TestClient(app) as client:
+            response = client.post(path, json={"question": "How many orders?", "session_id": "s1"})
+    assert response.status_code == 504
+    assert conversations.history_finished is False
+    assert conversations.history_cancelled is True
+    assert agent_started is False
+    assert len(conversations.records) == 1
+    assert conversations.records[0]["outcome"] == "agent_error"
+    assert not any("never awaited" in str(item.message) for item in caught)
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_history_read_records_one_terminal_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    conversations = FakeConversations()
+    conversations.history_release = asyncio.Event()
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _async_result)
+    task = asyncio.create_task(
+        api_router._execute_query(
+            api_router.QueryRequest(question="How many orders?", session_id="s1"),
+            get_settings(),
+            _caller(),
+            conversations,  # type: ignore[arg-type]
+        )
+    )
+    await conversations.history_started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert conversations.history_cancelled is True
+    assert len(conversations.records) == 1
     assert conversations.records[0]["outcome"] == "agent_error"
     get_settings.cache_clear()
 
