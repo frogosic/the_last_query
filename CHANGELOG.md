@@ -12,7 +12,7 @@
 - Finish a reserved turn against the reserved conversation id. Deleting that conversation no longer recreates it.
 - Count the finalized misuse signal before locking the caller, including the reserved `prepare` and `record` path.
 - Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
-- Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome.
+- Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome. A history read that exceeds the remaining work budget is cancelled and returns `504`.
 - Require the app database and model registry at startup. Compose waits for the app database to become healthy.
 - Bind Compose API and app-database ports to loopback, and pass through the question budget settings.
 - Map provider timeouts to `504`, other provider failures to `502`, history-store failures to `503`, and unexpected errors to a generic `500` in both input validation and agent execution.
