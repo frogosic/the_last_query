@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### 0.2.0
+## 0.2.0
 
 - Keep structured result values exact. Zero-padded text and decimal strings are no longer coerced in `include_data` rows. `schema_version` stays `2.0`.
 - Skip duplicate-row observations when a cell cannot be hashed, including array values.
