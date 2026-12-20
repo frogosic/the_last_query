@@ -7,14 +7,13 @@ import httpx
 import openai
 import pytest
 
-from the_last_query.llm.errors import LLMUnavailableError
+from the_last_query.llm.errors import LLMTimeoutError, LLMUnavailableError
 from the_last_query.llm.fallback import (
     BreakerState,
     ChainMember,
     FallbackChatModel,
     ModelHealth,
     classify_llm_error,
-    llm_turn_scope,
 )
 
 
@@ -119,6 +118,52 @@ def test_all_unavailable_raises():
         llm.invoke([])
 
 
+def test_late_success_is_rejected_after_the_budget():
+    clock = _FakeClock()
+
+    class _Late(_Client):
+        def invoke(self, _input, config=None, **kwargs):
+            clock.advance(3)
+            return super().invoke(_input, config=config, **kwargs)
+
+    client = _Late(result="too-late")
+    llm = FallbackChatModel(
+        [_member("a", client)],
+        agent_name="sql_agent",
+        total_timeout_s=1,
+        health=ModelHealth(),
+        clock=clock,
+    )
+
+    with pytest.raises(LLMTimeoutError):
+        llm.invoke([])
+    assert client.calls == 1
+
+
+def test_slow_failure_does_not_start_the_next_attempt():
+    clock = _FakeClock()
+
+    class _SlowFail(_Client):
+        def invoke(self, _input, config=None, **kwargs):
+            clock.advance(3)
+            return super().invoke(_input, config=config, **kwargs)
+
+    first = _SlowFail(fail=_status_error(429))
+    second = _Client(result="unused")
+    llm = FallbackChatModel(
+        [_member("a", first), _member("b", second)],
+        agent_name="sql_agent",
+        total_timeout_s=1,
+        health=ModelHealth(failure_threshold=10),
+        clock=clock,
+    )
+
+    with pytest.raises(LLMUnavailableError):
+        llm.invoke([])
+    assert first.calls == 1
+    assert second.calls == 0
+
+
 def test_deadline_stops_chain():
     clock = _FakeClock()
 
@@ -221,7 +266,7 @@ def _served(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.getMessage().startswith("LLM served")]
 
 
-def test_llm_served_is_one_line_per_request(caplog: pytest.LogCaptureFixture):
+def test_llm_served_logs_each_successful_call(caplog: pytest.LogCaptureFixture):
     client = _Client()
     llm = FallbackChatModel(
         [_member("a", client)],
@@ -231,55 +276,11 @@ def test_llm_served_is_one_line_per_request(caplog: pytest.LogCaptureFixture):
     )
 
     with caplog.at_level(logging.INFO, logger="the_last_query.llm.fallback"):
-        with llm_turn_scope():
-            llm.invoke([])
-            llm.invoke([])
-            llm.invoke([])
+        llm.invoke([])
+        llm.invoke([])
 
     served = _served(caplog)
-    assert served == ["LLM served agent=sql_agent turns=3 model=id-a vendor=a"]
-
-
-def test_llm_served_summary_omits_model_when_turns_use_different_models(caplog: pytest.LogCaptureFixture):
-    first = FallbackChatModel(
-        [_member("a", _Client())],
-        agent_name="sql_agent",
-        total_timeout_s=30,
-        health=ModelHealth(),
-    )
-    second = FallbackChatModel(
-        [_member("b", _Client())],
-        agent_name="sql_agent",
-        total_timeout_s=30,
-        health=ModelHealth(),
-    )
-
-    with caplog.at_level(logging.INFO, logger="the_last_query.llm.fallback"):
-        with llm_turn_scope():
-            first.invoke([])
-            second.invoke([])
-
-    assert _served(caplog) == ["LLM served agent=sql_agent turns=2"]
-
-
-def test_llm_served_summary_is_written_when_the_request_fails(caplog: pytest.LogCaptureFixture):
-    client = _Client()
-    llm = FallbackChatModel(
-        [_member("a", client)],
-        agent_name="sql_agent",
-        total_timeout_s=30,
-        health=ModelHealth(),
-    )
-
-    caught: RuntimeError | None = None
-    with caplog.at_level(logging.INFO, logger="the_last_query.llm.fallback"):
-        try:
-            with llm_turn_scope():
-                llm.invoke([])
-                raise RuntimeError("boom")
-        except RuntimeError as exc:
-            caught = exc
-
-    assert caught is not None
-    assert str(caught) == "boom"
-    assert _served(caplog) == ["LLM served agent=sql_agent turns=1 model=id-a vendor=a"]
+    assert served == [
+        "LLM served agent=sql_agent turns=1 model=id-a vendor=a",
+        "LLM served agent=sql_agent turns=1 model=id-a vendor=a",
+    ]

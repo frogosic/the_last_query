@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -33,6 +34,9 @@ class FakeConversations:
         if self.prepare_error is not None:
             raise self.prepare_error
         return ReservedCall(turn_id=uuid4(), request_id=uuid4(), conversation_id=uuid4())
+
+    async def approved_history(self, *_args: object, **_kwargs: object) -> list[object]:
+        return []
 
     async def record(self, *_args: object, **kwargs: object) -> None:
         if self.record_error is not None:
@@ -110,8 +114,60 @@ def test_query_returns_the_answer_without_rows_by_default(api: tuple[TestClient,
     assert response.status_code == 200
     body = response.json()
     assert body["answer"] == "12 orders"
+    assert body["status"] == "success"
+    assert body["analysis_status"] == "complete"
     assert body["data"] is None
     assert conversations.records[0]["signal"] is Signal.OK
+    assert conversations.records[0]["answer"] == "12 orders"
+
+
+@pytest.mark.parametrize(
+    ("status", "truncated", "answer", "output_replaced"),
+    [
+        (AnalysisStatus.COMPLETE, False, "Found 1 order.", False),
+        (AnalysisStatus.ERROR, False, "The query could not be completed.", False),
+        (AnalysisStatus.PARTIAL, True, "Results were truncated.", False),
+        (AnalysisStatus.PARTIAL, False, "I could not return the generated answer safely.", True),
+        (
+            AnalysisStatus.BLOCKED,
+            False,
+            "The query returned 1 row. Ask again with include_data=true to see the values.",
+            False,
+        ),
+    ],
+)
+def test_query_envelope_markdown_and_persisted_answer(
+    api: tuple[TestClient, Caller, FakeConversations],
+    monkeypatch: pytest.MonkeyPatch,
+    status: AnalysisStatus,
+    truncated: bool,
+    answer: str,
+    output_replaced: bool,
+) -> None:
+    client, _caller_row, conversations = api
+
+    async def _run(**_kwargs: object) -> SQLAgentResult:
+        return SQLAgentResult(
+            answer=answer,
+            analysis=SqlAnalysisPayload(status=status, question="How many orders?", truncated=truncated),
+            output_replaced=output_replaced,
+        )
+
+    monkeypatch.setattr(api_router, "run_agent_query", _run)
+    json_response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+    markdown = client.post("/api/v1/query/markdown", json={"question": "How many orders?", "session_id": "s2"})
+
+    assert json_response.status_code == 200
+    body = json_response.json()
+    assert body["status"] == "success"
+    assert body["analysis_status"] == status.value
+    assert body["answer"] == answer
+    assert body["data"] is None
+    assert "| " not in body["answer"]
+    assert markdown.status_code == 200
+    assert markdown.text == answer
+    assert conversations.records[0]["answer"] == answer
+    assert conversations.records[1]["answer"] == answer
 
 
 def test_query_includes_rows_when_requested(api: tuple[TestClient, Caller, FakeConversations]) -> None:
@@ -122,11 +178,13 @@ def test_query_includes_rows_when_requested(api: tuple[TestClient, Caller, FakeC
 
 
 def test_markdown_route_returns_text(api: tuple[TestClient, Caller, FakeConversations]) -> None:
-    client, _caller_row, _conversations = api
+    client, _caller_row, conversations = api
     response = client.post("/api/v1/query/markdown", json={"question": "How many orders?", "session_id": "s1"})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/markdown")
     assert response.text == "12 orders"
+    assert "| " not in response.text
+    assert conversations.records[0]["answer"] == "12 orders"
 
 
 def test_rejected_input_is_400(
@@ -207,12 +265,104 @@ def test_model_timeout_is_504(
     assert response.status_code == 504
 
 
+def test_validation_timeout_is_504(
+    api: tuple[TestClient, Caller, FakeConversations],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _caller_row, conversations = api
+
+    def _fail(_question: str):
+        raise api_router.LLMTimeoutError("slow")
+
+    monkeypatch.setattr(api_router, "validate_query", _fail)
+    response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+    assert response.status_code == 504
+    assert conversations.records[0]["outcome"] == "agent_error"
+
+
+def test_validation_provider_failure_is_502(
+    api: tuple[TestClient, Caller, FakeConversations],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _caller_row, conversations = api
+
+    def _fail(_question: str):
+        raise api_router.LLMError("down")
+
+    monkeypatch.setattr(api_router, "validate_query", _fail)
+    response = client.post("/api/v1/query/markdown", json={"question": "How many orders?", "session_id": "s1"})
+    assert response.status_code == 502
+    assert conversations.records[0]["outcome"] == "agent_error"
+
+
+def test_unexpected_agent_failure_is_generic_500(
+    api: tuple[TestClient, Caller, FakeConversations],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _caller_row, conversations = api
+
+    async def _fail(**_kwargs: object) -> SQLAgentResult:
+        raise RuntimeError("secret boom")
+
+    monkeypatch.setattr(api_router, "run_agent_query", _fail)
+    response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "The request could not be completed."
+    assert "secret boom" not in response.text
+    assert conversations.records[0]["outcome"] == "agent_error"
+
+
 def test_store_failure_is_503(api: tuple[TestClient, Caller, FakeConversations]) -> None:
     client, _caller_row, conversations = api
     conversations.record_error = SqlConversationError(503, "Could not record the request")
     response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
     assert response.status_code == 503
     assert "12 orders" not in response.text
+
+
+def test_local_mode_accepts_a_request_without_a_bearer_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _async_result)
+    app = create_app()
+    app.dependency_overrides[get_current_caller] = lambda: _caller()
+    app.dependency_overrides[get_conversation_service] = lambda: FakeConversations()
+    with TestClient(app) as client:
+        response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+    assert response.status_code == 200
+    get_settings.cache_clear()
+
+
+def test_shared_mode_requires_a_bearer_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "shared-token")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _async_result)
+    app = create_app()
+    app.dependency_overrides[get_current_caller] = lambda: _caller()
+    app.dependency_overrides[get_conversation_service] = lambda: FakeConversations()
+    with TestClient(app) as client:
+        missing = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+        accepted = client.post(
+            "/api/v1/query",
+            json={"question": "How many orders?", "session_id": "s1"},
+            headers={"Authorization": "Bearer shared-token"},
+        )
+    assert missing.status_code == 401
+    assert accepted.status_code == 200
+    get_settings.cache_clear()
+
+
+def test_examples_do_not_contain_real_credentials() -> None:
+    text = (Path(__file__).resolve().parents[1] / "examples" / ".env.example").read_text()
+    assert "API_TOKEN=" not in text or "# API_TOKEN=" in text
+    assert "sk-" not in text
+    assert "password" not in text.lower()
 
 
 def test_bearer_token_is_required_only_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:

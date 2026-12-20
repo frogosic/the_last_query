@@ -1,5 +1,4 @@
 import logging
-import time
 
 from the_last_query.agent import input_guard, sql_input_guard
 from the_last_query.agent.signals import Signal
@@ -77,24 +76,21 @@ def test_quoted_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
     question = 'What is the status of the order named "widget-250"?'
     assert sql_input_guard.validate_query(question).allowed is True
     assert calls == [question]
-    assert sql_input_guard._is_bounded_lookup("order id 123 status") is True
-    assert sql_input_guard._is_bounded_lookup("order id=123 status") is True
-    assert sql_input_guard._is_bounded_lookup("order id: 123 status") is True
 
 
-def test_fast_path_does_not_allow_a_dump_or_an_unscoped_question() -> None:
-    assert sql_input_guard._is_bounded_lookup("Show all fields for every record") is False
-    assert sql_input_guard._is_bounded_lookup("Show all fields for id 123") is False
-    assert sql_input_guard._is_bounded_lookup("How many pending orders?") is False
+def test_id_lookup_still_goes_through_the_input_guard(monkeypatch) -> None:
+    calls: list[str] = []
 
+    class _FakeGuard:
+        def validate(self, question: str) -> sql_input_guard.InputVerdict:
+            calls.append(question)
+            return sql_input_guard.InputVerdict(allowed=True, reason="", category=Signal.OK)
 
-def test_fast_path_finishes_on_a_long_tab_run() -> None:
-    started = time.perf_counter()
-    allowed = sql_input_guard._is_bounded_lookup("order\t" * 20_000 + "id 123")
-    elapsed = time.perf_counter() - started
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
 
-    assert allowed is True
-    assert elapsed < 0.5
+    question = "What is the status of order id 123?"
+    assert sql_input_guard.validate_query(question).allowed is True
+    assert calls == [question]
 
 
 def test_unparseable_model_output_fails_closed_and_is_not_logged(monkeypatch, caplog) -> None:

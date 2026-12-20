@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp, parse_one
@@ -24,7 +24,7 @@ from the_last_query.agent.output_guard import (
 )
 from the_last_query.agent.prompts import SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE
 from the_last_query.agent.sql_validator import validate_sql
-from the_last_query.agent.value_normalizer import normalize_row
+from the_last_query.agent.value_normalizer import normalize_display_value
 
 if TYPE_CHECKING:
     from the_last_query.agent.execution_harvest import (
@@ -79,13 +79,14 @@ def resolve_public_answer(
     guard_result: OutputGuardResult,
     result_sets: list[ResultSet],
     original_answer: str = "",
+    include_data: bool = False,
 ) -> str:
     """Returns the primary markdown answer for the public API envelope."""
     cleaned = guarded_answer.strip()
     original = original_answer.strip()
 
     if cleaned == SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE and _result_sets_have_rows(result_sets):
-        return _markdown_from_result_sets(result_sets)
+        return _answer_from_result_sets(result_sets, include_data=include_data)
 
     if guard_result.allowed and cleaned:
         return cleaned
@@ -104,7 +105,7 @@ def resolve_public_answer(
         return cleaned
 
     if _result_sets_have_rows(result_sets):
-        return _markdown_from_result_sets(result_sets)
+        return _answer_from_result_sets(result_sets, include_data=include_data)
 
     if cleaned:
         return cleaned
@@ -130,6 +131,15 @@ def _result_sets_have_rows(result_sets: list[ResultSet]) -> bool:
     return any(result_set.rows for result_set in result_sets)
 
 
+def _answer_from_result_sets(result_sets: list[ResultSet], *, include_data: bool) -> str:
+    if include_data:
+        return _markdown_from_result_sets(result_sets)
+    row_count = sum(len(result_set.rows) for result_set in result_sets)
+    if row_count == 1:
+        return "The query returned 1 row. Ask again with include_data=true to see the values."
+    return f"The query returned {row_count} rows. Ask again with include_data=true to see the values."
+
+
 def _markdown_from_result_sets(result_sets: list[ResultSet]) -> str:
     """Render safe rows when the model did not leave a usable narrative."""
     parts: list[str] = []
@@ -141,7 +151,7 @@ def _markdown_from_result_sets(result_sets: list[ResultSet]) -> str:
         separator = "| " + " | ".join("---" for _ in columns) + " |"
         lines = [header, separator]
         for row in result_set.rows[:10]:
-            cells = [str(row.get(column.key, "") if row.get(column.key) is not None else "") for column in columns]
+            cells = [_display_cell(row.get(column.key)) for column in columns]
             lines.append("| " + " | ".join(cells) + " |")
         parts.append("\n".join(lines))
     return "\n\n".join(parts)
@@ -165,8 +175,9 @@ def _build_result_sets(
             continue
 
         column_keys = [str(key) for key in columns]
-        safe_rows = [row for row in rows if isinstance(row, dict)]
-        normalized_rows = [normalize_row(row) for row in safe_rows]
+        safe_rows = [dict(row) for row in rows if isinstance(row, dict)]
+        column_types = result.get("column_types")
+        declared_types = column_types if isinstance(column_types, dict) else {}
 
         tables = _tables_for_execution(execution)
         tables_used.update(tables)
@@ -174,16 +185,16 @@ def _build_result_sets(
         truncated = bool(result.get("truncated"))
         truncated_any = truncated_any or truncated
 
-        kind = _infer_result_set_kind(execution.sql, len(normalized_rows), column_keys)
+        kind = _infer_result_set_kind(execution.sql, len(safe_rows), column_keys)
         title = _infer_result_set_title(kind, tables, execution.sql)
-        column_defs = _build_columns(column_keys, normalized_rows)
+        column_defs = _build_columns(column_keys, safe_rows, declared_types)
 
         result_sets.append(
             ResultSet(
                 title=title,
                 kind=kind,
                 columns=column_defs,
-                rows=normalized_rows,
+                rows=safe_rows,
             )
         )
 
@@ -200,8 +211,19 @@ def _tables_for_execution(execution: RunQueryExecution) -> tuple[str, ...]:
     return validate_sql(execution.sql).tables
 
 
-def _build_columns(keys: list[str], rows: list[dict[str, Any]]) -> list[ColumnDef]:
+def _display_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(normalize_display_value(value))
+
+
+def _build_columns(
+    keys: list[str],
+    rows: list[dict[str, Any]],
+    declared_types: dict[str, Any] | None = None,
+) -> list[ColumnDef]:
     columns: list[ColumnDef] = []
+    declared = declared_types or {}
 
     for key in keys:
         values = [row.get(key) for row in rows]
@@ -209,7 +231,7 @@ def _build_columns(keys: list[str], rows: list[dict[str, Any]]) -> list[ColumnDe
             ColumnDef(
                 key=key,
                 label=_humanize_column_label(key),
-                type=_infer_column_type(values),
+                type=_column_type(declared.get(key), values),
                 unit=None,
             )
         )
@@ -219,6 +241,40 @@ def _build_columns(keys: list[str], rows: list[dict[str, Any]]) -> list[ColumnDe
 
 def _humanize_column_label(key: str) -> str:
     return key.replace("_", " ").strip().title()
+
+
+_INTEGER_TYPES = frozenset({"int2", "int4", "int8", "integer", "bigint", "smallint", "serial", "bigserial"})
+_DECIMAL_TYPES = frozenset({"numeric", "decimal", "float4", "float8", "real", "double precision", "money"})
+_BOOLEAN_TYPES = frozenset({"bool", "boolean"})
+_DATE_TYPES = frozenset({"date"})
+_DATETIME_TYPES = frozenset({"timestamp", "timestamptz", "timestamp without time zone", "timestamp with time zone"})
+_STRING_TYPES = frozenset({"text", "varchar", "bpchar", "char", "uuid", "json", "jsonb", "name", "citext"})
+
+
+def _column_type(declared: Any, values: list[Any]) -> ColumnDataType:
+    mapped = _type_from_database(declared)
+    if mapped is not None:
+        return mapped
+    return _infer_column_type(values)
+
+
+def _type_from_database(declared: Any) -> ColumnDataType | None:
+    if not isinstance(declared, str) or not declared.strip():
+        return None
+    name = declared.strip().lower()
+    if name in _INTEGER_TYPES:
+        return ColumnDataType.INTEGER
+    if name in _DECIMAL_TYPES:
+        return ColumnDataType.DECIMAL
+    if name in _BOOLEAN_TYPES:
+        return ColumnDataType.BOOLEAN
+    if name in _DATE_TYPES:
+        return ColumnDataType.DATE
+    if name in _DATETIME_TYPES:
+        return ColumnDataType.DATETIME
+    if name in _STRING_TYPES or name.endswith("[]"):
+        return ColumnDataType.STRING
+    return None
 
 
 def _infer_column_type(values: list[Any]) -> ColumnDataType:
@@ -240,10 +296,6 @@ def _infer_column_type(values: list[Any]) -> ColumnDataType:
             return ColumnDataType.DATE
         if all(_DATETIME_PATTERN.match(value) for value in non_null):
             return ColumnDataType.DATETIME
-        if all(_is_int_string(value) for value in non_null):
-            return ColumnDataType.INTEGER
-        if all(_is_decimal_string(value) for value in non_null):
-            return ColumnDataType.DECIMAL
         return ColumnDataType.STRING
 
     return ColumnDataType.UNKNOWN
@@ -251,22 +303,6 @@ def _infer_column_type(values: list[Any]) -> ColumnDataType:
 
 def _is_decimal_like(value: Any) -> bool:
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
-
-
-def _is_int_string(value: str) -> bool:
-    try:
-        int(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _is_decimal_string(value: str) -> bool:
-    try:
-        Decimal(value)
-    except InvalidOperation, ValueError:
-        return False
-    return True
 
 
 def _infer_result_set_kind(
@@ -467,6 +503,24 @@ def _duplicate_row_observations(result_sets: list[ResultSet]) -> list[Observatio
     return observations
 
 
+def _hashable_cell(value: Any) -> Any:
+    if isinstance(value, list):
+        return tuple(_hashable_cell(item) for item in value)
+    if isinstance(value, tuple):
+        return tuple(_hashable_cell(item) for item in value)
+    if isinstance(value, dict):
+        return tuple(sorted((str(key), _hashable_cell(item)) for key, item in value.items()))
+    hash(value)
+    return value
+
+
+def _row_signature(row: dict[str, Any], keys: list[str]) -> tuple[Any, ...] | None:
+    try:
+        return tuple(_hashable_cell(row.get(key)) for key in keys)
+    except TypeError:
+        return None
+
+
 def _rows_duplicate_except_id(result_set: ResultSet) -> bool:
     compare_keys = [column.key for column in result_set.columns if column.key != "id"]
     if not compare_keys:
@@ -474,7 +528,9 @@ def _rows_duplicate_except_id(result_set: ResultSet) -> bool:
 
     seen: dict[tuple[Any, ...], Any] = {}
     for row in result_set.rows:
-        signature = tuple(row.get(key) for key in compare_keys)
+        signature = _row_signature(row, compare_keys)
+        if signature is None:
+            return False
         row_id = row.get("id")
         if signature in seen and row_id != seen[signature]:
             return True
@@ -485,7 +541,12 @@ def _rows_duplicate_except_id(result_set: ResultSet) -> bool:
 
 def _rows_fully_duplicated(result_set: ResultSet) -> bool:
     keys = [column.key for column in result_set.columns]
-    signatures = [tuple(row.get(key) for key in keys) for row in result_set.rows]
+    signatures: list[tuple[Any, ...]] = []
+    for row in result_set.rows:
+        signature = _row_signature(row, keys)
+        if signature is None:
+            return False
+        signatures.append(signature)
     return len(signatures) != len(set(signatures))
 
 

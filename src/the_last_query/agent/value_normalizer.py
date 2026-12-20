@@ -8,14 +8,15 @@ _NUMERIC_STRING_PATTERN = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?
 
 
 def normalize_row(row: dict[str, Any]) -> dict[str, Any]:
-    """Normalizes display values for a single result row."""
+    """Format one row for markdown display. Structured rows keep the original values."""
     return {key: normalize_display_value(value) for key, value in row.items()}
 
 
 def normalize_display_value(value: Any) -> Any:
     """
-    Normalizes database numeric values for public display.
+    Formats numeric-looking values for markdown display only.
 
+    Structured result rows must keep the original machine-readable value.
     Examples:
     - "67.0000000000000000" -> 67
     - "0E-16" -> 0

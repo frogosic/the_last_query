@@ -99,7 +99,20 @@ class SqlConversationRepository[ContextType](ABC):
         signal: str,
         stored_truncated: bool,
     ) -> None:
-        """Write the outcome onto the reserved audit row."""
+        """Write the outcome onto the reserved audit row. A completed row stays unchanged."""
+
+    @abstractmethod
+    async def get_audit_turn(self, ctx: ContextType, turn_id: UUID) -> SqlConversationTurn | None:
+        """One audit turn by id."""
+
+    @abstractmethod
+    async def list_stale_reserved_turns(
+        self,
+        ctx: ContextType,
+        caller_id: UUID,
+        cutoff: datetime,
+    ) -> list[SqlConversationTurn]:
+        """Reserved audit turns older than cutoff. Accounting stays on these rows."""
 
     @abstractmethod
     async def insert_turn(

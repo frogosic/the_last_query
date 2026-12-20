@@ -4,7 +4,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
-from the_last_query.agent.analysis_schemas import Observation, ResultSet, SqlAnalysisPayload
+from the_last_query.agent.analysis_schemas import AnalysisStatus, Observation, ResultSet, SqlAnalysisPayload
 from the_last_query.request_context import request_id_for_response
 
 
@@ -79,6 +79,7 @@ class QueryResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: ResponseStatus
+    analysis_status: AnalysisStatus
     answer: str
     observations: list[Observation] = Field(default_factory=list)
     metadata: SqlQueryMetadata
@@ -96,6 +97,7 @@ def build_sql_query_response(
     data = QueryResultData(result_sets=analysis.result_sets) if include_data else None
     return QueryResponse(
         status=ResponseStatus.SUCCESS,
+        analysis_status=analysis.status,
         answer=answer,
         observations=analysis.observations,
         metadata=SqlQueryMetadata(

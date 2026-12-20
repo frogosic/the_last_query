@@ -38,6 +38,8 @@ The model is not the security boundary. SQL is checked before it runs. Hidden fi
 | `MODELS_PATH` | Model registry and fallback chain. |
 | `QUERY_ROW_CAP` | Maximum rows returned by one query. Default `500`. |
 | `QUERY_TIMEOUT_SECONDS` | Statement timeout. Default `120`. |
+| `QUESTION_TIMEOUT_SECONDS` | Whole-question budget. Default `240`. |
+| `QUESTION_RECORD_RESERVE_SECONDS` | Time kept back to record the outcome. Default `5`. |
 | `API_TOKEN` | Optional bearer token for every route. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Required only when that provider is called. |
 | `OLLAMA_BASE_URL` | Local Ollama endpoint. Default `http://localhost:11434`. |
@@ -58,7 +60,7 @@ Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias
 
 `CALLER_ID` is the single operator. Startup inserts that caller when the row is missing.
 
-Startup also loads `TABLE_ACCESS_PATH` and opens `DATABASE_URL`. The process exits if the file is missing or invalid, or if that database login fails.
+Startup also loads `TABLE_ACCESS_PATH` and `MODELS_PATH`, opens `DATABASE_URL` and `APP_DATABASE_URL`, and checks that the app database has been migrated. The process exits if any of those checks fail. It does not call a model provider at startup.
 
 Start the app:
 
@@ -90,20 +92,28 @@ The database login is the user in those URLs. Use a read-only role for `DATABASE
 
 ## Safe deployment
 
-- Give `DATABASE_URL` a role that can `SELECT` only the allowed tables.
-- Keep `APP_DATABASE_URL` on a separate database or role from the investigation data.
-- Set `API_TOKEN` before the process is reachable by anyone else.
+Local use keeps `API_TOKEN` unset and binds the process to this machine. Shared use is a different boundary.
+
+- Give `DATABASE_URL` a role that can `SELECT` only the allowed tables. Confirm that role cannot write and cannot read unlisted tables.
+- Keep `APP_DATABASE_URL` on a separate database or role from the investigation data. Do not publish the app database on a shared network.
+- Set `API_TOKEN` before the process is reachable by anyone else. Every route then requires `Authorization: Bearer <token>`.
+- Approve every provider in `MODELS_PATH`, including fallbacks. The question goes to the input-guard model. Allowed questions, tool results, and the draft answer go to the agent model. The public answer and the question are stored in the app database.
 - Keep the allowlist outside the image and review hidden fields before exposing a new table.
 - Do not put provider keys, database passwords, or a real allowlist in the repository.
+- Deleting a conversation removes the live row. Audit rows stay, and rate limits still count them. Live conversations idle for 14 days are deleted for an active caller. This release does not change those retention periods.
 
 Application checks are not a substitute for database permissions.
 
 ## Limitations
 
 - The agent answers one bounded question at a time. It does not run writes, dumps, or raw SQL.
+- Follow-up context comes from approved live turns on the internal conversation id. At most 8 turns and 8000 characters are sent. Tool messages stay on the current turn. Audit rows are not model context. Deletion, idle expiry, and session-label reuse start fresh.
+- One question has a whole-question deadline. A model call that finishes after that budget is discarded. Some providers may keep working after the wait is cancelled.
 - Only tables listed with `allowed: true` are readable.
 - Hidden fields are omitted even when a query asks for them, including whole-row references.
-- Result rows are omitted unless the request sets `include_data=true`.
+- Result rows are omitted unless the request sets `include_data=true`. Without that flag, the answer is a summary or a bounded fallback, not a generated row table. The markdown route stays narrative-only.
+- A successful HTTP response keeps `status: success`. `analysis_status` is `complete`, `partial`, `blocked`, or `error`.
+- Structured rows keep the database value and type. Text such as `00042` stays text. Decimal values stay exact strings. Display formatting is not applied to `data`.
 - The public answer can still be wrong. Check important results against the returned rows.
 - Live model quality depends on the configured providers. The repository tests do not call paid models.
 
@@ -111,14 +121,14 @@ Application checks are not a substitute for database permissions.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| `POST` | `/api/v1/query` | JSON answer. `include_data=true` adds result rows. |
+| `POST` | `/api/v1/query` | JSON answer. `include_data=true` adds result rows with the original values. `schema_version` stays `2.0`. |
 | `POST` | `/api/v1/query/markdown` | Markdown answer only. |
 | `GET` | `/api/v1/conversations` | This caller's conversations. |
 | `GET` | `/api/v1/conversations/{id}` | One conversation and its turns. |
 | `PATCH` | `/api/v1/conversations/{id}` | Replace the title. |
 | `DELETE` | `/api/v1/conversations/{id}` | Remove the live conversation. Audit rows stay. |
 
-Status codes: `400` rejected input, `401` missing or wrong token, `403` locked caller, `404` unknown conversation, `429` rate or size cap, `502` model failure, `503` store failure, `504` model timeout.
+Status codes: `400` rejected input, `401` missing or wrong token, `403` locked caller, `404` unknown conversation, `429` rate or size cap, `500` unexpected failure, `502` model failure, `503` store failure, `504` model timeout. A timeout or provider failure during input validation uses the same `504` or `502` mapping as agent execution.
 
 A question is stored in the app database with its public answer. Logs keep the outcome, the signal, and lengths. They do not keep the question text.
 
@@ -129,6 +139,7 @@ Defaults live in `src/the_last_query/conversations/limits.py`.
 - 5 calls a minute and 30 a day, counted from the audit table
 - 50 turns in one conversation and 20 open conversations
 - Live conversations idle for 14 days are deleted for an active caller
+- A reserved turn still unfinished after 10 minutes is closed as `agent_error` on the next call. The audit row stays. A completed turn is not overwritten.
 - The fifth misuse signal in seven days sets the caller to `locked`
 
 Guidance, such as a vague question, does not count as misuse. Deleting a conversation does not reset the caps.
@@ -150,4 +161,4 @@ uv run mypy
 uv run pytest
 ```
 
-PostgreSQL integration tests run when `INTEGRATION_ADMIN_URL` points at a disposable database.
+PostgreSQL integration tests run when `INTEGRATION_ADMIN_URL` points at a disposable investigation database. App-store tests use `APP_INTEGRATION_ADMIN_URL` when it is set, otherwise the same admin URL, and create a separate disposable database.

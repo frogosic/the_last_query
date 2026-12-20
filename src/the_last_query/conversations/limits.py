@@ -15,6 +15,7 @@ class SqlConversationLimits:
     misuse_threshold: int = 5
     max_calls_per_day: int = 30
     max_calls_per_minute: int = 5
+    stale_reservation_seconds: int = 600
 
 
 DEFAULT_SQL_CONVERSATION_LIMITS = SqlConversationLimits()

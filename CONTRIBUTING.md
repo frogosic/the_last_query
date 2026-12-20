@@ -19,7 +19,7 @@ uv run mypy
 uv run pytest
 ```
 
-PostgreSQL integration tests need a disposable database in `INTEGRATION_ADMIN_URL`. They create a read-only role and synthetic `orders` and `shipments` tables.
+PostgreSQL integration tests need a disposable database in `INTEGRATION_ADMIN_URL`. They create a read-only role and synthetic `orders` and `shipments` tables. App-store tests create a separate disposable database from `APP_INTEGRATION_ADMIN_URL` or the same admin URL.
 
 ## Pull requests
 

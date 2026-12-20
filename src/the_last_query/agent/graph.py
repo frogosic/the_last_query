@@ -3,7 +3,6 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
 from langchain_core.messages import AIMessage, SystemMessage
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from langgraph.graph.message import MessagesState
 from langgraph.graph.state import CompiledStateGraph
@@ -14,6 +13,7 @@ from the_last_query.agent.prompts import SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE, SY
 from the_last_query.agent.tools import build_tools
 from the_last_query.config import Settings
 from the_last_query.db.pool import get_db_pool
+from the_last_query.deadline import raise_if_expired
 from the_last_query.llm.registry import get_llm
 
 if TYPE_CHECKING:
@@ -26,9 +26,6 @@ TOOL_CALL_CAP = 8
 
 class AgentState(MessagesState):
     tool_call_count: int
-
-
-_memory = MemorySaver()
 
 
 @lru_cache(maxsize=1)
@@ -47,9 +44,12 @@ def _get_compiled_graph(
     tool_node = ToolNode(tools)
 
     def call_model(state: AgentState) -> dict:
+        raise_if_expired()
         messages = sanitize_messages(state["messages"])  # type: ignore[arg-type]
         messages = [SystemMessage(content=SYSTEM_PROMPT)] + messages
-        return {"messages": [llm_with_tools.invoke(messages)]}
+        result = llm_with_tools.invoke(messages)
+        raise_if_expired()
+        return {"messages": [result]}
 
     def increment_tool_count(state: AgentState) -> dict:
         return {"tool_call_count": state.get("tool_call_count", 0) + 1}
@@ -89,7 +89,7 @@ def _get_compiled_graph(
     graph.add_edge("increment_tool_count", "call_model")
     graph.add_edge("cap_exceeded", END)
 
-    return graph.compile(checkpointer=_memory)
+    return graph.compile()
 
 
 def build_agent(settings: Settings) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:

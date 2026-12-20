@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### 0.2.0
+
+- Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
+- Enforce a whole-question deadline across validation, fallback, model rounds, and tool work.
+- Require the app database and model registry at startup. Compose waits for the app database to become healthy.
+- Remove unused `DB_SCHEMA_ALLOWLIST` and the unused input-guard and fallback helpers.
+
+### 0.1.2
+
+- Keep structured result values exact. Zero-padded text and decimal strings are no longer coerced in `include_data` rows. `schema_version` stays `2.0`.
+- Skip duplicate-row observations when a cell cannot be hashed, including array values.
+- Finish a reserved turn against the reserved conversation id. Deleting that conversation no longer recreates it.
+- Map input-validation timeouts and provider failures to the same `504` and `502` responses as agent execution. Unexpected failures return a generic `500`.
+- Add `analysis_status` and keep row tables out of the public answer unless `include_data=true`.
+
 ## 0.1.1
 
 - Reject whole-row references that can leak hidden fields.

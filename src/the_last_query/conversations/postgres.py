@@ -221,6 +221,7 @@ class PostgresSqlConversationRepository(SqlConversationRepository[DatabaseContex
                 answer, outcome, signal, stored_truncated
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            ON CONFLICT (id) DO NOTHING
             RETURNING {_TURN_COLUMNS}
             """,
             turn_id,
@@ -234,6 +235,12 @@ class PostgresSqlConversationRepository(SqlConversationRepository[DatabaseContex
             signal,
             stored_truncated,
         )
+        if row is None:
+            existing = await ctx.connection.fetchrow(
+                f"SELECT {_TURN_COLUMNS} FROM sql_conversation_turns WHERE id = $1",
+                turn_id,
+            )
+            return _turn(existing)
         return _turn(row)
 
     async def finish_audit_turn(
@@ -250,7 +257,7 @@ class PostgresSqlConversationRepository(SqlConversationRepository[DatabaseContex
             """
             UPDATE sql_turn_audit
             SET answer = $2, outcome = $3, signal = $4, stored_truncated = $5
-            WHERE id = $1
+            WHERE id = $1 AND outcome = 'reserved'
             """,
             turn_id,
             answer,
@@ -258,6 +265,33 @@ class PostgresSqlConversationRepository(SqlConversationRepository[DatabaseContex
             signal,
             stored_truncated,
         )
+
+    async def get_audit_turn(self, ctx: DatabaseContext, turn_id: UUID) -> SqlConversationTurn | None:
+        row = await ctx.connection.fetchrow(
+            f"SELECT {_TURN_COLUMNS} FROM sql_turn_audit WHERE id = $1",
+            turn_id,
+        )
+        if row is None:
+            return None
+        return _turn(row)
+
+    async def list_stale_reserved_turns(
+        self,
+        ctx: DatabaseContext,
+        caller_id: UUID,
+        cutoff: datetime,
+    ) -> list[SqlConversationTurn]:
+        rows = await ctx.connection.fetch(
+            f"""
+            SELECT {_TURN_COLUMNS}
+            FROM sql_turn_audit
+            WHERE caller_id = $1 AND outcome = 'reserved' AND created_at < $2
+            ORDER BY created_at ASC
+            """,
+            caller_id,
+            cutoff,
+        )
+        return [_turn(row) for row in rows]
 
     async def insert_turn(
         self,

@@ -24,8 +24,22 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      app-postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: appstore
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d appstore"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       INTEGRATION_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/investigation
+      APP_INTEGRATION_ADMIN_URL: postgresql://postgres:postgres@localhost:5434/appstore
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from the_last_query.agent.analysis_builder import build_sql_analysis, resolve_public_answer
@@ -48,20 +48,29 @@ def _content_to_text(content: object) -> str:
     return ""
 
 
-async def run_agent_query(question: str, session_id: str, settings: Settings) -> SQLAgentResult:
+async def run_agent_query(
+    question: str,
+    session_id: str,
+    settings: Settings,
+    *,
+    include_data: bool = False,
+    history: list[BaseMessage] | None = None,
+) -> SQLAgentResult:
     """Run one question through the tool loop and return the public answer."""
     await init_db_pool()
     agent = build_agent(settings)
-    initial_state: AgentState = {"messages": [HumanMessage(content=question)], "tool_call_count": 0}
-    config: RunnableConfig = {"configurable": {"thread_id": session_id}, "recursion_limit": 50}
+    prior = list(history or [])
+    prompt_messages = [*prior, HumanMessage(content=question)]
+    initial_state: AgentState = {"messages": prompt_messages, "tool_call_count": 0}  # type: ignore[typeddict-item]
+    config: RunnableConfig = {"recursion_limit": 50}
     result = await agent.ainvoke(initial_state, config=config)
 
-    messages = result.get("messages") if isinstance(result, dict) else None
-    if not isinstance(messages, list) or not messages:
+    result_messages = result.get("messages") if isinstance(result, dict) else None
+    if not isinstance(result_messages, list) or not result_messages:
         logger.error("agent returned no messages for session_id=%s", sanitize_for_log(session_id))
         raise SQLAgentNoResponseError("No response from agent")
 
-    last_message = messages[-1]
+    last_message = result_messages[-1]
     if not isinstance(last_message, AIMessage):
         logger.error("last agent message is not AIMessage for session_id=%s", sanitize_for_log(session_id))
         raise SQLAgentInvalidResponseError("Invalid response from agent")
@@ -77,7 +86,7 @@ async def run_agent_query(question: str, session_id: str, settings: Settings) ->
 
     analysis = build_sql_analysis(
         question=question,
-        harvest=harvest_executions(messages),
+        harvest=harvest_executions(result_messages),
         guarded_answer=guarded.answer,
         guard_result=guarded,
     )
@@ -95,6 +104,7 @@ async def run_agent_query(question: str, session_id: str, settings: Settings) ->
             guard_result=guarded,
             result_sets=analysis.result_sets,
             original_answer=answer,
+            include_data=include_data,
         )
     else:
         answer = SAFE_FALLBACK_ANSWER

@@ -16,6 +16,8 @@ from the_last_query.agent.table_config import (
     load_table_config,
 )
 from the_last_query.agent.table_config import search_allowed_tables as search_allowed_table_names
+from the_last_query.deadline import raise_if_expired
+from the_last_query.llm.errors import LLMTimeoutError
 
 if TYPE_CHECKING:
     from langchain_core.tools.base import BaseTool
@@ -52,7 +54,18 @@ def _to_json_safe(value: Any) -> Any:
             return f"{value[:MAX_CELL_STRING_LENGTH]}...[truncated]"
         return value
 
+    if isinstance(value, (list, tuple)):
+        return [_to_json_safe(item) for item in value]
+
     return value
+
+
+def _attribute_type_name(attribute: Any) -> str | None:
+    type_info = getattr(attribute, "type", None)
+    name = getattr(type_info, "name", None)
+    if isinstance(name, str) and name:
+        return name
+    return None
 
 
 def _normalize_identifier(value: str | None) -> str | None:
@@ -264,6 +277,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         Returns the estimated row count and whether it is within the row cap.
         Call this before run_query. If within_cap is false, rewrite the query.
         """
+        raise_if_expired()
         validation = validate_sql(sql)
 
         if not validation.allowed or not validation.sql:
@@ -280,6 +294,8 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
                 await conn.execute("SET LOCAL search_path = public")
                 await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
                 rows = await conn.fetch(f"EXPLAIN {clean_sql}")
+        except LLMTimeoutError:
+            raise
         except Exception:
             logger.exception("explain_query failed")
             return {
@@ -320,8 +336,9 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         Enforces the row cap and statement timeout. Call explain_query first and
         continue only when within_cap is true.
 
-        Returns rows, row_count, columns, tables, truncated, and error.
+        Returns rows, row_count, columns, column_types, tables, truncated, and error.
         """
+        raise_if_expired()
         validation = validate_sql(sql)
 
         if not validation.allowed or not validation.sql:
@@ -329,6 +346,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
                 "rows": [],
                 "row_count": 0,
                 "columns": [],
+                "column_types": {},
                 "tables": list(validation.tables),
                 "truncated": False,
                 "error": validation.reason,
@@ -342,14 +360,19 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
                 await conn.execute("SET LOCAL search_path = public")
                 await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
                 statement = await conn.prepare(capped_sql)
-                keys = [attribute.name for attribute in statement.get_attributes()]
+                attributes = statement.get_attributes()
+                keys = [attribute.name for attribute in attributes]
+                column_types = {attribute.name: _attribute_type_name(attribute) for attribute in attributes}
                 raw_rows = await statement.fetch()
+        except LLMTimeoutError:
+            raise
         except Exception:
             logger.exception("run_query failed")
             return {
                 "rows": [],
                 "row_count": 0,
                 "columns": [],
+                "column_types": {},
                 "tables": list(validation.tables),
                 "truncated": False,
                 "error": "Query could not be executed safely.",
@@ -357,6 +380,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
 
         hidden = _all_hidden_fields()
         visible_keys = [key for key in keys if key.lower() not in hidden]
+        visible_types = {key: column_types.get(key) for key in visible_keys if column_types.get(key)}
 
         visible_rows = [
             {key: _to_json_safe(value) for key, value in zip(keys, row, strict=False) if key in visible_keys}
@@ -375,6 +399,7 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
             "rows": visible_rows,
             "row_count": len(visible_rows),
             "columns": visible_keys,
+            "column_types": visible_types,
             "tables": list(validation.tables),
             "truncated": truncated,
             "error": None,

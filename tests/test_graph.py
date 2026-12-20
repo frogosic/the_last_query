@@ -63,7 +63,7 @@ class _FakeStateGraph:
     def add_edge(self, src: str, dst: str) -> None:
         self.edges.append((src, dst))
 
-    def compile(self, checkpointer: object) -> _FakeStateGraph:
+    def compile(self, checkpointer: object | None = None) -> _FakeStateGraph:
         self.checkpointer = checkpointer
         return self
 
@@ -128,7 +128,7 @@ def test_compiled_graph_wires_the_tool_loop(monkeypatch: pytest.MonkeyPatch) -> 
     assert should_continue({"messages": [tool_call], "tool_call_count": graph.TOOL_CALL_CAP - 1}) == "call_tools"
     assert should_continue({"messages": [tool_call], "tool_call_count": graph.TOOL_CALL_CAP}) == "cap_exceeded"
     assert should_continue({"messages": [HumanMessage(content="done")]}) == graph.END
-    assert built.checkpointer is graph._memory
+    assert built.checkpointer is None
 
 
 def test_compiled_graph_is_cached_for_the_same_limits(monkeypatch: pytest.MonkeyPatch) -> None:
