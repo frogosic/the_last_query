@@ -433,6 +433,16 @@ def invoke_llm(llm: LLMClient, messages: list[Any]) -> Any:
         _reraise_as_llm_error(exc)
 
 
+async def ainvoke_llm(llm: LLMClient, messages: list[Any]) -> Any:
+    """Call the model asynchronously and map provider errors onto LLMError."""
+    try:
+        return await llm.ainvoke(messages)
+    except LLMError:
+        raise
+    except Exception as exc:
+        _reraise_as_llm_error(exc)
+
+
 def _reraise_as_llm_error(exc: BaseException) -> NoReturn:
     if _is_timeout(exc):
         raise LLMTimeoutError("LLM request timed out") from exc

@@ -156,6 +156,8 @@ class SqlConversationService[ContextType]:
             conversation, turns = await self.get_conversation_with_turns(caller_id, conversation_id)
         except NotFoundError:
             return []
+        except Exception as exc:
+            raise SqlConversationError(503, RECORD_FAILED) from exc
         if conversation.caller_id != caller_id:
             return []
         return turns
@@ -346,6 +348,14 @@ class SqlConversationService[ContextType]:
         if audit is not None and audit.outcome is not TurnOutcome.RESERVED:
             return
         conversation = await self._conversations.get_conversation(ctx, reserved.conversation_id)
+        await self._conversations.finish_audit_turn(
+            ctx,
+            reserved.turn_id,
+            answer=answer,
+            outcome=outcome,
+            signal=signal.value,
+            stored_truncated=stored_truncated,
+        )
         if conversation is not None and conversation.caller_id == caller.id:
             await self._conversations.insert_live_turn(
                 ctx,
@@ -363,14 +373,6 @@ class SqlConversationService[ContextType]:
             await self._remember_turn(ctx, caller, conversation, source_question, now, count_misuse)
         elif count_misuse:
             await self._maybe_lock(ctx, caller, now)
-        await self._conversations.finish_audit_turn(
-            ctx,
-            reserved.turn_id,
-            answer=answer,
-            outcome=outcome,
-            signal=signal.value,
-            stored_truncated=stored_truncated,
-        )
 
     async def _remember_turn(
         self,

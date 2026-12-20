@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
@@ -13,8 +14,9 @@ from the_last_query.agent.prompts import SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE, SY
 from the_last_query.agent.tools import build_tools
 from the_last_query.config import Settings
 from the_last_query.db.pool import get_db_pool
-from the_last_query.deadline import raise_if_expired
-from the_last_query.llm.registry import get_llm
+from the_last_query.deadline import raise_if_expired, remaining_or_none
+from the_last_query.llm.errors import LLMTimeoutError
+from the_last_query.llm.registry import ainvoke_llm, get_llm
 
 if TYPE_CHECKING:
     from langchain_core.tools.base import BaseTool
@@ -43,11 +45,18 @@ def _get_compiled_graph(
     llm_with_tools = get_llm().bind_tools(tools)
     tool_node = ToolNode(tools)
 
-    def call_model(state: AgentState) -> dict:
+    async def call_model(state: AgentState) -> dict:
         raise_if_expired()
         messages = sanitize_messages(state["messages"])  # type: ignore[arg-type]
         messages = [SystemMessage(content=SYSTEM_PROMPT)] + messages
-        result = llm_with_tools.invoke(messages)
+        remaining = remaining_or_none()
+        try:
+            if remaining is None:
+                result = await ainvoke_llm(llm_with_tools, messages)
+            else:
+                result = await asyncio.wait_for(ainvoke_llm(llm_with_tools, messages), timeout=remaining)
+        except TimeoutError as exc:
+            raise LLMTimeoutError("LLM request timed out") from exc
         raise_if_expired()
         return {"messages": [result]}
 

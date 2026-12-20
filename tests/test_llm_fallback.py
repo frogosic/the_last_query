@@ -104,6 +104,33 @@ def test_no_fallback_on_fatal_error():
     assert second.calls == 0
 
 
+def test_exhausted_read_timeout_is_a_timeout():
+    client = _Client(fail=httpx.ReadTimeout("timed out"))
+    llm = FallbackChatModel(
+        [_member("a", client)],
+        agent_name="sql_agent",
+        total_timeout_s=30,
+        health=ModelHealth(failure_threshold=10),
+    )
+
+    with pytest.raises(LLMTimeoutError):
+        llm.invoke([])
+
+
+@pytest.mark.asyncio
+async def test_exhausted_async_read_timeout_is_a_timeout():
+    client = _Client(fail=httpx.ReadTimeout("timed out"))
+    llm = FallbackChatModel(
+        [_member("a", client)],
+        agent_name="sql_agent",
+        total_timeout_s=30,
+        health=ModelHealth(failure_threshold=10),
+    )
+
+    with pytest.raises(LLMTimeoutError):
+        await llm.ainvoke([])
+
+
 def test_all_unavailable_raises():
     primary = _Client(fail=_status_error(429))
     second = _Client(fail=_status_error(503))

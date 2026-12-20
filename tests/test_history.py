@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -71,7 +72,7 @@ class _ScriptedLlm:
 
 
 @pytest.fixture(autouse=True)
-def clear_graph_cache() -> None:
+def clear_graph_cache() -> Iterator[None]:
     graph._get_compiled_graph.cache_clear()
     yield
     graph._get_compiled_graph.cache_clear()

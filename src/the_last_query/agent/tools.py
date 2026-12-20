@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import date, datetime, time
@@ -16,7 +17,7 @@ from the_last_query.agent.table_config import (
     load_table_config,
 )
 from the_last_query.agent.table_config import search_allowed_tables as search_allowed_table_names
-from the_last_query.deadline import raise_if_expired
+from the_last_query.deadline import raise_if_expired, remaining_or_none
 from the_last_query.llm.errors import LLMTimeoutError
 
 if TYPE_CHECKING:
@@ -58,6 +59,16 @@ def _to_json_safe(value: Any) -> Any:
         return [_to_json_safe(item) for item in value]
 
     return value
+
+
+async def _await_tool_deadline(awaitable: Any) -> Any:
+    remaining = remaining_or_none()
+    if remaining is None:
+        return await awaitable
+    try:
+        return await asyncio.wait_for(awaitable, timeout=remaining)
+    except TimeoutError as exc:
+        raise LLMTimeoutError("LLM request timed out") from exc
 
 
 def _attribute_type_name(attribute: Any) -> str | None:
@@ -290,10 +301,14 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         clean_sql = validation.sql
 
         try:
-            async with pool.acquire() as conn, conn.transaction(readonly=True):
-                await conn.execute("SET LOCAL search_path = public")
-                await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
-                rows = await conn.fetch(f"EXPLAIN {clean_sql}")
+
+            async def _explain() -> list[Any]:
+                async with pool.acquire() as conn, conn.transaction(readonly=True):
+                    await conn.execute("SET LOCAL search_path = public")
+                    await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
+                    return await conn.fetch(f"EXPLAIN {clean_sql}")
+
+            rows = await _await_tool_deadline(_explain())
         except LLMTimeoutError:
             raise
         except Exception:
@@ -356,14 +371,19 @@ def build_tools(pool: Any, row_cap: int, timeout_seconds: int) -> list[BaseTool]
         capped_sql = f"SELECT * FROM ({clean_sql}) AS _q LIMIT {row_cap + 1}"
 
         try:
-            async with pool.acquire() as conn, conn.transaction(readonly=True):
-                await conn.execute("SET LOCAL search_path = public")
-                await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
-                statement = await conn.prepare(capped_sql)
-                attributes = statement.get_attributes()
-                keys = [attribute.name for attribute in attributes]
-                column_types = {attribute.name: _attribute_type_name(attribute) for attribute in attributes}
-                raw_rows = await statement.fetch()
+
+            async def _run() -> tuple[list[str], dict[str, str | None], list[Any]]:
+                async with pool.acquire() as conn, conn.transaction(readonly=True):
+                    await conn.execute("SET LOCAL search_path = public")
+                    await conn.execute(f"SET LOCAL statement_timeout = '{timeout_seconds * 1000}'")
+                    statement = await conn.prepare(capped_sql)
+                    attributes = statement.get_attributes()
+                    keys = [attribute.name for attribute in attributes]
+                    column_types = {attribute.name: _attribute_type_name(attribute) for attribute in attributes}
+                    raw_rows = await statement.fetch()
+                    return keys, column_types, raw_rows
+
+            keys, column_types, raw_rows = await _await_tool_deadline(_run())
         except LLMTimeoutError:
             raise
         except Exception:

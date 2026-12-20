@@ -8,7 +8,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import anthropic
 import httpx
@@ -48,6 +48,13 @@ _FATAL_ERRORS = (
     openai.AuthenticationError,
     openai.PermissionDeniedError,
     openai.NotFoundError,
+)
+
+_TIMEOUT_ERRORS = (
+    TimeoutError,
+    httpx.TimeoutException,
+    anthropic.APITimeoutError,
+    openai.APITimeoutError,
 )
 
 
@@ -211,6 +218,15 @@ def reset_model_health_for_tests(health: ModelHealth | None = None) -> None:
         _HealthHolder.instance = health
 
 
+def _is_timeout_error(exc: BaseException) -> bool:
+    if isinstance(exc, _TIMEOUT_ERRORS):
+        return True
+    cause = getattr(exc, "__cause__", None)
+    if cause is not None and cause is not exc:
+        return _is_timeout_error(cause)
+    return False
+
+
 def classify_llm_error(exc: BaseException) -> str:
     """Return 'fallback', 'fatal', or 'other' for fallback decisions."""
     if isinstance(exc, _FATAL_ERRORS):
@@ -324,9 +340,7 @@ class FallbackChatModel(Runnable[Any, Any]):
             _record_llm_served(self._agent_name, member.model_id, member.vendor)
             return result
 
-        if last_exc is None and self._clock() >= deadline:
-            raise LLMTimeoutError("LLM request timed out")
-        raise LLMUnavailableError("All LLM models unavailable or total timeout exceeded") from last_exc
+        self._raise_exhausted(last_exc, deadline)
 
     async def ainvoke(self, input: Any, config: Any | None = None, **kwargs: Any) -> Any:
         return await self._run_async(input=input, config=config, **kwargs)
@@ -384,8 +398,13 @@ class FallbackChatModel(Runnable[Any, Any]):
             _record_llm_served(self._agent_name, member.model_id, member.vendor)
             return result
 
+        self._raise_exhausted(last_exc, deadline)
+
+    def _raise_exhausted(self, last_exc: BaseException | None, deadline: float) -> NoReturn:
         if last_exc is None and self._clock() >= deadline:
             raise LLMTimeoutError("LLM request timed out")
+        if last_exc is not None and _is_timeout_error(last_exc):
+            raise LLMTimeoutError("LLM request timed out") from last_exc
         raise LLMUnavailableError("All LLM models unavailable or total timeout exceeded") from last_exc
 
     def _attempt_deadline(self) -> float:

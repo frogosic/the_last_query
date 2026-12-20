@@ -6,6 +6,7 @@ The model is not the security boundary. The HTTP response is not the security bo
 
 | Version | Supported |
 | --- | --- |
+| 0.2.x | Yes |
 | 0.1.x | Yes |
 
 ## Report a vulnerability
@@ -55,4 +56,4 @@ WHERE id = '<caller-id>';
 
 ## Exposure
 
-A local process can leave `API_TOKEN` unset and call the routes with no `Authorization` header. Set the token before that process is reachable by anyone else. Keep the app database off a shared network. `DATABASE_URL` should be a read-only database role that can read only the allowed tables. Approve every configured provider, including fallbacks. The question is sent to the input-guard provider. An allowed question, tool results, and the draft answer are sent to the agent provider. Deleting a conversation removes the live row and leaves the audit row. The application checks are not a substitute for that role.
+A local process can leave `API_TOKEN` unset and call the routes with no `Authorization` header. Set the token before that process is reachable by anyone else. Compose binds the API and the app-database inspection port to `127.0.0.1`. Keep the app database off a shared network. `DATABASE_URL` should be a read-only database role that can read only the allowed tables. Approve every configured provider, including fallbacks. The question is sent to the input-guard provider. An allowed question, tool results, and the draft answer are sent to the agent provider. Deleting a conversation removes the live row and leaves the audit row. The application checks are not a substitute for that role.

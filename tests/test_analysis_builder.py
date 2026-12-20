@@ -343,6 +343,59 @@ def test_structured_rows_keep_exact_values_and_types() -> None:
     assert types["active"] == ColumnDataType.BOOLEAN
 
 
+def test_tool_limit_fallback_keeps_exact_structured_values() -> None:
+    rows = [
+        {
+            "item_code": "00042",
+            "amount": "0.00001",
+            "total": "1234567890123456789012345.125",
+        }
+    ]
+    harvest = ExecutionHarvest(
+        run_queries=[
+            RunQueryExecution(
+                sql="SELECT item_code, amount, total FROM orders",
+                result={
+                    "rows": rows,
+                    "row_count": 1,
+                    "columns": ["item_code", "amount", "total"],
+                    "tables": ["orders"],
+                    "truncated": False,
+                    "error": None,
+                },
+            )
+        ],
+        cap_exceeded=True,
+    )
+    analysis = build_sql_analysis(
+        question="values",
+        harvest=harvest,
+        guarded_answer=SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE,
+        guard_result=_guard(answer=SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE),
+    )
+    answer = resolve_public_answer(
+        guarded_answer=SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE,
+        guard_result=_guard(answer=SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE),
+        result_sets=analysis.result_sets,
+        include_data=True,
+    )
+    response = build_sql_query_response(
+        session_id="s1",
+        answer=answer,
+        analysis=analysis,
+        duration_ms=1,
+        include_data=True,
+    )
+
+    assert response.data is not None
+    assert response.data.result_sets[0].rows == rows
+    assert "00042" in answer
+    assert "0.00001" in answer
+    assert "1234567890123456789012345.125" in answer
+    assert "42" not in answer.replace("00042", "")
+    assert response.answer == answer
+
+
 def test_build_sql_analysis_normalizes_decimal_row_values() -> None:
     harvest = ExecutionHarvest(
         run_queries=[

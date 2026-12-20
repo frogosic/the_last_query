@@ -169,32 +169,11 @@ async def test_verify_runtime_rejects_an_unmigrated_app_store(monkeypatch: pytes
     monkeypatch.setenv("APP_DATABASE_URL", "postgresql://app:app@localhost:5432/app")
     get_settings.cache_clear()
 
-    class _AppConnection:
-        async def fetchval(self, query: str) -> int:
-            return 1
-
-        async def fetch(self, query: str) -> list[object]:
-            return []
-
-    class _AppAcquire:
-        async def __aenter__(self) -> _AppConnection:
-            return _AppConnection()
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
-
-    class _AppPool:
-        def acquire(self) -> _AppAcquire:
-            return _AppAcquire()
-
-        async def close(self) -> None:
-            return None
-
     async def _init() -> _FakePool:
         return _FakePool()
 
     async def _create_pool(*_args: object, **_kwargs: object) -> _AppPool:
-        return _AppPool()
+        return _AppPool([])
 
     monkeypatch.setattr("the_last_query.startup.init_db_pool", _init)
     monkeypatch.setattr("the_last_query.startup.asyncpg.create_pool", _create_pool)
