@@ -156,6 +156,10 @@ class _Conversations:
         return row
 
     async def insert_live_turn(self, _ctx: _Ctx, **kwargs: object) -> SqlConversationTurn:
+        turn_id = kwargs.get("turn_id")
+        existing = next((row for row in self.turns if row.id == turn_id), None)
+        if existing is not None:
+            return existing
         row = self._turn(kwargs)
         self.turns.append(row)
         return row
@@ -171,7 +175,7 @@ class _Conversations:
         stored_truncated: bool,
     ) -> None:
         for index, row in enumerate(self.audit_turns):
-            if row.id != turn_id:
+            if row.id != turn_id or row.outcome is not TurnOutcome.RESERVED:
                 continue
             self.audit_turns[index] = row.model_copy(
                 update={
@@ -182,6 +186,21 @@ class _Conversations:
                 }
             )
             return
+
+    async def get_audit_turn(self, _ctx: _Ctx, turn_id: UUID) -> SqlConversationTurn | None:
+        return next((row for row in self.audit_turns if row.id == turn_id), None)
+
+    async def list_stale_reserved_turns(
+        self,
+        _ctx: _Ctx,
+        caller_id: UUID,
+        cutoff: datetime,
+    ) -> list[SqlConversationTurn]:
+        return [
+            row
+            for row in self.audit_turns
+            if row.caller_id == caller_id and row.outcome is TurnOutcome.RESERVED and row.created_at < cutoff
+        ]
 
     async def insert_turn(self, _ctx: _Ctx, **kwargs: object) -> SqlConversationTurn:
         row = self._turn(kwargs)
@@ -446,6 +465,54 @@ async def test_owner_delete_keeps_the_audit_row() -> None:
     assert conversations.turns == []
     assert conversations.audit_conversations[conversation.id].removed_at is not None
     assert len(conversations.audit_turns) == 1
+
+
+async def test_record_retry_does_not_overwrite_a_completed_turn() -> None:
+    caller = _caller()
+    service, conversations, _callers = _service(caller, SqlConversationLimits())
+    reserved = await service.prepare(caller, "s", "How many orders?")
+    await service.record(
+        caller,
+        "s",
+        "How many orders?",
+        outcome="answered",
+        signal=Signal.OK,
+        answer="12",
+        reserved=reserved,
+    )
+    await service.record(
+        caller,
+        "s",
+        "How many orders?",
+        outcome="agent_error",
+        signal=Signal.AGENT_ERROR,
+        answer=None,
+        reserved=reserved,
+    )
+    assert conversations.audit_turns[0].outcome is TurnOutcome.ANSWERED
+    assert conversations.audit_turns[0].answer == "12"
+    assert len(conversations.turns) == 1
+
+
+async def test_stale_reservation_is_finalized_without_dropping_accounting() -> None:
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    caller = _caller()
+    service, conversations, _callers = _service(
+        caller,
+        SqlConversationLimits(stale_reservation_seconds=60, max_stored_chars=40),
+        clock=lambda: now,
+    )
+    reserved = await service.prepare(caller, "s", "How many orders?")
+    conversations.audit_turns[0] = conversations.audit_turns[0].model_copy(
+        update={"created_at": now - timedelta(seconds=61)}
+    )
+
+    later = await service.prepare(caller, "other", "How many shipments?")
+    stale = next(row for row in conversations.audit_turns if row.id == reserved.turn_id)
+    assert stale.outcome is TurnOutcome.AGENT_ERROR
+    assert later.turn_id != reserved.turn_id
+    assert any(row.id == reserved.turn_id for row in conversations.turns)
+    assert len(conversations.audit_turns) == 2
 
 
 async def test_deleted_turn_still_counts_toward_the_cap_and_misuse() -> None:

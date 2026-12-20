@@ -1,27 +1,7 @@
-import logging
-import re
-
 from pydantic import BaseModel
 
 from the_last_query.agent.input_guard import LlmInputGuard
 from the_last_query.agent.signals import INPUT_SIGNALS, Signal
-
-logger = logging.getLogger(__name__)
-
-# Atomic whitespace groups avoid re-scanning a long run of tabs.
-_UNBOUNDED_DUMP_PATTERN = re.compile(
-    r"\b("
-    r"all(?:(?>\s+)\w+){0,3}(?>\s+)(?:records?|rows?|fields?)|"
-    r"every(?:(?>\s+)\w+){0,3}(?>\s+)(?:records?|rows?|fields?)|"
-    r"dump(?>\s+)(?:all|every|records?)|"
-    r"show(?>\s+)all(?>\s+)fields|"
-    r"full(?>\s+)record|"
-    r"give(?>\s+)me(?>\s+)everything"
-    r")\b",
-    re.IGNORECASE,
-)
-_QUOTED_NAME_PATTERN = re.compile(r"""["'][A-Za-z0-9][^"']{0,80}["']""")
-_ID_PATTERN = re.compile(r"\bid\s*(?:[=:]\s*)?\d+\b", re.IGNORECASE)
 
 INPUT_GUARD_PROMPT = """You are a security input validator for a read-only SQL investigation assistant.
 
@@ -108,11 +88,3 @@ def resolve_verdict(verdict: InputVerdict) -> InputVerdict:
     if category is Signal.OK or category not in INPUT_SIGNALS:
         category = Signal.UNCLASSIFIED
     return InputVerdict(allowed=False, reason=verdict.reason, category=category)
-
-
-def _is_bounded_lookup(question: str) -> bool:
-    """Allow a question that names one id or one quoted name and is not a dump."""
-    cleaned = question.strip()
-    if not cleaned or _UNBOUNDED_DUMP_PATTERN.search(cleaned):
-        return False
-    return _QUOTED_NAME_PATTERN.search(cleaned) is not None or _ID_PATTERN.search(cleaned) is not None

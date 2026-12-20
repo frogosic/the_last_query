@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -17,20 +16,14 @@ import openai
 from langchain_core.runnables import Runnable
 
 from the_last_query.config import get_settings
-from the_last_query.llm.errors import LLMUnavailableError
+from the_last_query.deadline import raise_if_expired, remaining_seconds
+from the_last_query.llm.errors import LLMTimeoutError, LLMUnavailableError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Sequence
 
 logger = logging.getLogger(__name__)
 
-
-@dataclass
-class _LlmTurnLog:
-    turns: list[tuple[str, str, str]] = field(default_factory=list)
-
-
-_llm_turn_log: ContextVar[_LlmTurnLog | None] = ContextVar("llm_turn_log", default=None)
 
 _FALLBACK_ERRORS = (
     TimeoutError,
@@ -294,7 +287,7 @@ class FallbackChatModel(Runnable[Any, Any]):
         )
 
     def invoke(self, input: Any, config: Any | None = None, **kwargs: Any) -> Any:
-        deadline = self._clock() + self._total_timeout_s
+        deadline = self._attempt_deadline()
         last_exc: BaseException | None = None
         members = self._ordered_members()
 
@@ -325,10 +318,14 @@ class FallbackChatModel(Runnable[Any, Any]):
                 )
                 continue
 
+            if self._clock() >= deadline:
+                raise LLMTimeoutError("LLM request timed out")
             self._health.record_success(member.model_id)
             _record_llm_served(self._agent_name, member.model_id, member.vendor)
             return result
 
+        if last_exc is None and self._clock() >= deadline:
+            raise LLMTimeoutError("LLM request timed out")
         raise LLMUnavailableError("All LLM models unavailable or total timeout exceeded") from last_exc
 
     async def ainvoke(self, input: Any, config: Any | None = None, **kwargs: Any) -> Any:
@@ -342,16 +339,24 @@ class FallbackChatModel(Runnable[Any, Any]):
         return list(self._members)
 
     async def _run_async(self, *, input: Any, config: Any | None, **kwargs: Any) -> Any:
-        deadline = self._clock() + self._total_timeout_s
+        deadline = self._attempt_deadline()
         last_exc: BaseException | None = None
         members = self._ordered_members()
 
         for index, member in enumerate(members):
             remaining = deadline - self._clock()
+            question_remaining = remaining_seconds()
+            if question_remaining is not None:
+                remaining = min(remaining, question_remaining)
             if remaining <= 0:
                 break
             try:
-                result = await member.client.ainvoke(input, config=config, **kwargs)
+                result = await asyncio.wait_for(
+                    member.client.ainvoke(input, config=config, **kwargs),
+                    timeout=remaining,
+                )
+            except TimeoutError as exc:
+                raise LLMTimeoutError("LLM request timed out") from exc
             except Exception as exc:
                 kind = classify_llm_error(exc)
                 code = error_code_for_log(exc)
@@ -373,58 +378,29 @@ class FallbackChatModel(Runnable[Any, Any]):
                 )
                 continue
 
+            if self._clock() >= deadline:
+                raise LLMTimeoutError("LLM request timed out")
             self._health.record_success(member.model_id)
             _record_llm_served(self._agent_name, member.model_id, member.vendor)
             return result
 
+        if last_exc is None and self._clock() >= deadline:
+            raise LLMTimeoutError("LLM request timed out")
         raise LLMUnavailableError("All LLM models unavailable or total timeout exceeded") from last_exc
+
+    def _attempt_deadline(self) -> float:
+        raise_if_expired()
+        deadline = self._clock() + self._total_timeout_s
+        question_remaining = remaining_seconds()
+        if question_remaining is None:
+            return deadline
+        return min(deadline, self._clock() + question_remaining)
 
 
 def _record_llm_served(agent_name: str, model_id: str, vendor: str) -> None:
-    scope = _llm_turn_log.get()
-    if scope is None:
-        logger.info(
-            "LLM served agent=%s turns=1 model=%s vendor=%s",
-            agent_name,
-            model_id,
-            vendor,
-        )
-        return
-    scope.turns.append((agent_name, model_id, vendor))
-
-
-def _emit_llm_turn_summary() -> None:
-    scope = _llm_turn_log.get()
-    if scope is None or not scope.turns:
-        return
-
-    grouped: dict[str, list[tuple[str, str]]] = {}
-    for agent_name, model_id, vendor in scope.turns:
-        grouped.setdefault(agent_name, []).append((model_id, vendor))
-
-    for agent_name, calls in grouped.items():
-        model_ids = {model_id for model_id, _vendor in calls}
-        if len(model_ids) == 1:
-            model_id, vendor = calls[0]
-            logger.info(
-                "LLM served agent=%s turns=%d model=%s vendor=%s",
-                agent_name,
-                len(calls),
-                model_id,
-                vendor,
-            )
-            continue
-        logger.info("LLM served agent=%s turns=%d", agent_name, len(calls))
-
-
-@contextmanager
-def llm_turn_scope() -> Generator[None]:
-    """Collect model calls for one API request and log a single summary."""
-    token = _llm_turn_log.set(_LlmTurnLog())
-    try:
-        yield
-    finally:
-        try:
-            _emit_llm_turn_summary()
-        finally:
-            _llm_turn_log.reset(token)
+    logger.info(
+        "LLM served agent=%s turns=1 model=%s vendor=%s",
+        agent_name,
+        model_id,
+        vendor,
+    )

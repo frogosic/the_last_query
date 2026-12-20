@@ -20,9 +20,10 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     app_database_url: str = ""
-    db_schema_allowlist: list[str] = ["public"]
     query_row_cap: int = 500
     query_timeout_seconds: int = 120
+    question_timeout_seconds: float = 240.0
+    question_record_reserve_seconds: float = 5.0
 
     table_access_path: Path = Path("examples/table_access.yaml")
     models_path: Path = Path("examples/models.yml")

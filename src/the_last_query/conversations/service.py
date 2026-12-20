@@ -98,6 +98,7 @@ class SqlConversationService[ContextType]:
     ) -> ReservedCall | None:
         async with self._tx_manager.transaction() as ctx:
             await self._conversations.lock_call_budget(ctx, caller.id)
+            await self._reconcile_stale_reservations(ctx, caller)
             await self._reject_if_over_cap(ctx, caller.id)
             if too_long:
                 await self._write_turn(
@@ -149,6 +150,16 @@ class SqlConversationService[ContextType]:
             await self._require_caller(ctx, caller_id)
             return await self._conversations.list_conversations(ctx, caller_id)
 
+    async def approved_history(self, caller_id: UUID, conversation_id: UUID) -> list[SqlConversationTurn]:
+        """Approved live turns for model context. A missing conversation starts fresh."""
+        try:
+            conversation, turns = await self.get_conversation_with_turns(caller_id, conversation_id)
+        except NotFoundError:
+            return []
+        if conversation.caller_id != caller_id:
+            return []
+        return turns
+
     async def get_conversation_with_turns(
         self,
         caller_id: UUID,
@@ -176,6 +187,27 @@ class SqlConversationService[ContextType]:
             deleted = await self._conversations.delete_owned(ctx, conversation_id, caller_id)
         if not deleted:
             raise NotFoundError("SqlConversation", str(conversation_id))
+
+    async def _reconcile_stale_reservations(self, ctx: ContextType, caller: Caller) -> None:
+        """Finish reserved turns left by a crash or outage. Do not overwrite a completed turn."""
+        cutoff = self._clock() - timedelta(seconds=self._limits.stale_reservation_seconds)
+        stale = await self._conversations.list_stale_reserved_turns(ctx, caller.id, cutoff)
+        for turn in stale:
+            reserved = ReservedCall(turn_id=turn.id, request_id=turn.request_id, conversation_id=turn.conversation_id)
+            await self._finish_reserved(
+                ctx,
+                caller,
+                "",
+                reserved,
+                question=turn.question,
+                source_question=turn.question or "",
+                question_chars=turn.question_chars,
+                answer=None,
+                outcome=TurnOutcome.AGENT_ERROR.value,
+                signal=Signal.AGENT_ERROR,
+                stored_truncated=turn.stored_truncated,
+                count_misuse=False,
+            )
 
     async def _reject_if_over_cap(self, ctx: ContextType, caller_id: UUID) -> None:
         now = self._clock()
@@ -309,9 +341,12 @@ class SqlConversationService[ContextType]:
         stored_truncated: bool,
         count_misuse: bool,
     ) -> None:
-        conversation = await self._open(ctx, caller.id, session_id, enforce_caps=False)
         now = self._clock()
-        if conversation.id == reserved.conversation_id:
+        audit = await self._conversations.get_audit_turn(ctx, reserved.turn_id)
+        if audit is not None and audit.outcome is not TurnOutcome.RESERVED:
+            return
+        conversation = await self._conversations.get_conversation(ctx, reserved.conversation_id)
+        if conversation is not None and conversation.caller_id == caller.id:
             await self._conversations.insert_live_turn(
                 ctx,
                 turn_id=reserved.turn_id,
@@ -325,6 +360,9 @@ class SqlConversationService[ContextType]:
                 signal=signal.value,
                 stored_truncated=stored_truncated,
             )
+            await self._remember_turn(ctx, caller, conversation, source_question, now, count_misuse)
+        elif count_misuse:
+            await self._maybe_lock(ctx, caller, now)
         await self._conversations.finish_audit_turn(
             ctx,
             reserved.turn_id,
@@ -333,7 +371,6 @@ class SqlConversationService[ContextType]:
             signal=signal.value,
             stored_truncated=stored_truncated,
         )
-        await self._remember_turn(ctx, caller, conversation, source_question, now, count_misuse)
 
     async def _remember_turn(
         self,

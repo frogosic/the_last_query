@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from the_last_query.agent.history import history_from_turns
 from the_last_query.agent.runner import (
     SQLAgentInvalidResponseError,
     SQLAgentNoResponseError,
@@ -31,6 +32,7 @@ from the_last_query.conversations.callers import Caller, CallerStatus
 from the_last_query.conversations.errors import NotFoundError
 from the_last_query.conversations.models import SqlConversationTurn, TurnOutcome
 from the_last_query.conversations.service import ReservedCall, SqlConversationError, SqlConversationService
+from the_last_query.deadline import question_deadline, raise_if_expired
 from the_last_query.llm.errors import LLMError, LLMTimeoutError, LLMUnavailableError
 from the_last_query.log_text import sanitize_for_log
 
@@ -120,11 +122,31 @@ async def _record_failure(
     )
 
 
+_GENERIC_FAILURE = "The request could not be completed."
+
+
+async def _finish_failed_turn(
+    conversations: SqlConversationService,
+    caller: Caller,
+    request: QueryRequest,
+    reserved: ReservedCall,
+) -> None:
+    try:
+        await _record_failure(conversations, caller, request, reserved)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("failed to record a query failure")
+        raise HTTPException(status_code=503, detail="Could not record the request") from None
+
+
 async def _execute_query(
     request: QueryRequest,
     settings: Settings,
     caller: Caller,
     conversations: SqlConversationService,
+    *,
+    include_data: bool = False,
 ) -> SQLAgentResult:
     _active(caller)
     try:
@@ -132,50 +154,98 @@ async def _execute_query(
     except SqlConversationError as exc:
         raise _http_error(exc) from exc
 
+    recorded = False
+    budget = max(settings.question_timeout_seconds - settings.question_record_reserve_seconds, 0.1)
     try:
-        verdict = await asyncio.to_thread(validate_query, request.question)
-    except Exception:
-        await _record_failure(conversations, caller, request, reserved)
-        raise
+        try:
+            with question_deadline(budget):
+                verdict = await asyncio.to_thread(validate_query, request.question)
+                raise_if_expired()
+        except LLMTimeoutError as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
+        except (LLMUnavailableError, LLMError) as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=502, detail="LLM request failed.") from exc
+        except asyncio.CancelledError:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise
+        except Exception as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
 
-    if not verdict.allowed:
+        if not verdict.allowed:
+            await _record(
+                conversations,
+                caller,
+                request.session_id,
+                request.question,
+                outcome=TurnOutcome.INPUT_REJECTED,
+                signal=_signal_of(verdict),
+                answer=None,
+                reserved=reserved,
+            )
+            recorded = True
+            raise HTTPException(status_code=400, detail=verdict.reason)
+
+        try:
+            with question_deadline(budget):
+                turns = await conversations.approved_history(caller.id, reserved.conversation_id)
+                result = await run_agent_query(
+                    question=request.question,
+                    session_id=request.session_id,
+                    settings=settings,
+                    include_data=include_data,
+                    history=history_from_turns(turns),
+                )
+                raise_if_expired()
+        except LLMTimeoutError as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
+        except (LLMUnavailableError, LLMError) as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=502, detail="LLM request failed.") from exc
+        except (SQLAgentNoResponseError, SQLAgentInvalidResponseError) as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except asyncio.CancelledError:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise
+        except Exception as exc:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+            recorded = True
+            raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
+
+        outcome = TurnOutcome.OUTPUT_REPLACED if result.output_replaced else TurnOutcome.ANSWERED
+        signal = Signal.OUTPUT_REPLACED if result.output_replaced else Signal.OK
         await _record(
             conversations,
             caller,
             request.session_id,
             request.question,
-            outcome=TurnOutcome.INPUT_REJECTED,
-            signal=_signal_of(verdict),
-            answer=None,
+            outcome=outcome,
+            signal=signal,
+            answer=result.answer,
             reserved=reserved,
         )
-        raise HTTPException(status_code=400, detail=verdict.reason)
-
-    try:
-        result = await run_agent_query(question=request.question, session_id=request.session_id, settings=settings)
-    except LLMTimeoutError as exc:
-        await _record_failure(conversations, caller, request, reserved)
-        raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
-    except (LLMUnavailableError, LLMError) as exc:
-        await _record_failure(conversations, caller, request, reserved)
-        raise HTTPException(status_code=502, detail="LLM request failed.") from exc
-    except (SQLAgentNoResponseError, SQLAgentInvalidResponseError) as exc:
-        await _record_failure(conversations, caller, request, reserved)
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    outcome = TurnOutcome.OUTPUT_REPLACED if result.output_replaced else TurnOutcome.ANSWERED
-    signal = Signal.OUTPUT_REPLACED if result.output_replaced else Signal.OK
-    await _record(
-        conversations,
-        caller,
-        request.session_id,
-        request.question,
-        outcome=outcome,
-        signal=signal,
-        answer=result.answer,
-        reserved=reserved,
-    )
-    return result
+        recorded = True
+        return result
+    except HTTPException:
+        raise
+    except asyncio.CancelledError:
+        if not recorded:
+            await _finish_failed_turn(conversations, caller, request, reserved)
+        raise
+    except SqlConversationError as exc:
+        raise _http_error(exc) from exc
 
 
 @router.post("/query/markdown", response_class=Response)
@@ -187,7 +257,7 @@ async def query_markdown(
 ) -> Response:
     """Run a question and return only the markdown answer."""
     logger.info("sql markdown query request: session_id=%s", sanitize_for_log(request.session_id))
-    result = await _execute_query(request, settings, caller, conversations)
+    result = await _execute_query(request, settings, caller, conversations, include_data=False)
     return Response(content=result.answer, media_type="text/markdown")
 
 
@@ -206,7 +276,7 @@ async def query(
         sanitize_for_log(request.session_id),
         include_data,
     )
-    result = await _execute_query(request, settings, caller, conversations)
+    result = await _execute_query(request, settings, caller, conversations, include_data=include_data)
     return build_sql_query_response(
         session_id=request.session_id,
         answer=result.answer,

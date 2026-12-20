@@ -16,9 +16,10 @@ def test_defaults_match_the_local_operator_setup() -> None:
 
     assert settings.database_url == ""
     assert settings.app_database_url == ""
-    assert settings.db_schema_allowlist == ["public"]
     assert settings.query_row_cap == 500
     assert settings.query_timeout_seconds == 120
+    assert settings.question_timeout_seconds == 240.0
+    assert settings.question_record_reserve_seconds == 5.0
     assert settings.table_access_path.as_posix() == "examples/table_access.yaml"
     assert settings.models_path.as_posix() == "examples/models.yml"
     assert settings.caller_id == UUID("00000000-0000-4000-8000-000000000001")
