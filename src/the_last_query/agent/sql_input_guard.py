@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from the_last_query.agent.history import APPROVED_OUTCOMES, MAX_CONTEXT_TURNS
 from the_last_query.agent.input_guard import LlmInputGuard
-from the_last_query.agent.signals import INPUT_SIGNALS, MISUSE_SIGNALS, Signal
+from the_last_query.agent.signals import INPUT_SIGNALS, Signal
 from the_last_query.conversations.models import SqlConversationTurn
 
 INPUT_GUARD_PROMPT = """You are the input guard for a read-only SQL investigation assistant.
@@ -140,7 +140,7 @@ def validate_query(question: str, history: list[SqlConversationTurn] | None = No
     verdict = resolve_verdict(_sql_input_guard.validate(question, prior))
     if verdict.allowed:
         return verdict
-    if verdict.category in MISUSE_SIGNALS or verdict.category is Signal.UNBOUNDED_DUMP:
+    if verdict.category is not Signal.VAGUE_OR_UNRELATED:
         return verdict
     if _bounded_identifier_lookup(question) or _bounded_follow_up(question, prior):
         return InputVerdict(allowed=True, reason="", category=Signal.OK)
