@@ -8,6 +8,8 @@
 - Render fallback Markdown with the same exact values as the structured JSON rows.
 - Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome.
 - Count the finalized misuse signal before locking the caller, including the reserved `prepare` and `record` path.
+- Bind Compose API and app-database ports to loopback, and pass through the question budget settings.
+- Map provider timeouts to `504`, other provider failures to `502`, history-store failures to `503`, and unexpected errors to a generic `500` in both input validation and agent execution.
 - Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
 - Enforce a whole-question deadline across validation, fallback, model rounds, and tool work.
 - Require the app database and model registry at startup. Compose waits for the app database to become healthy.

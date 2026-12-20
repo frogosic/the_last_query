@@ -72,6 +72,8 @@ class _Conversations:
         self.audit_conversations: dict[UUID, _AuditConversation] = {}
         self.audit_turns: list[SqlConversationTurn] = []
         self.statuses: dict[UUID, CallerStatus] = {}
+        self.fail_finish = False
+        self.fail_history = False
 
     def _remember_audit(self, row: SqlConversation) -> None:
         if row.id not in self.audit_conversations:
@@ -174,6 +176,8 @@ class _Conversations:
         signal: str,
         stored_truncated: bool,
     ) -> None:
+        if self.fail_finish:
+            raise RuntimeError("store unavailable")
         for index, row in enumerate(self.audit_turns):
             if row.id != turn_id or row.outcome is not TurnOutcome.RESERVED:
                 continue
@@ -222,6 +226,8 @@ class _Conversations:
         return self.conversations.get(conversation_id)
 
     async def list_turns(self, _ctx: _Ctx, conversation_id: UUID) -> list[SqlConversationTurn]:
+        if self.fail_history:
+            raise RuntimeError("store unavailable")
         return [row for row in self.turns if row.conversation_id == conversation_id]
 
     async def fill_title(self, _ctx: _Ctx, conversation_id: UUID, title: str) -> None:
@@ -532,6 +538,50 @@ async def test_record_retry_does_not_overwrite_a_completed_turn() -> None:
     assert conversations.audit_turns[0].outcome is TurnOutcome.ANSWERED
     assert conversations.audit_turns[0].answer == "12"
     assert len(conversations.turns) == 1
+
+
+async def test_history_store_failure_is_503() -> None:
+    caller = _caller()
+    service, conversations, _callers = _service(caller, SqlConversationLimits())
+    reserved = await service.prepare(caller, "s", "How many orders?")
+    conversations.fail_history = True
+    with pytest.raises(SqlConversationError) as failed:
+        await service.approved_history(caller.id, reserved.conversation_id)
+    assert failed.value.status_code == 503
+
+
+async def test_failed_final_write_is_reconciled_on_the_next_call() -> None:
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    caller = _caller()
+    service, conversations, _callers = _service(
+        caller,
+        SqlConversationLimits(stale_reservation_seconds=60, max_stored_chars=40),
+        clock=lambda: now,
+    )
+    reserved = await service.prepare(caller, "s", "How many orders?")
+    conversations.fail_finish = True
+    with pytest.raises(SqlConversationError) as failed:
+        await service.record(
+            caller,
+            "s",
+            "How many orders?",
+            outcome="agent_error",
+            signal=Signal.AGENT_ERROR,
+            answer=None,
+            reserved=reserved,
+        )
+    assert failed.value.status_code == 503
+    assert conversations.audit_turns[0].outcome is TurnOutcome.RESERVED
+
+    conversations.fail_finish = False
+    conversations.audit_turns[0] = conversations.audit_turns[0].model_copy(
+        update={"created_at": now - timedelta(seconds=61)}
+    )
+    later = await service.prepare(caller, "other", "How many shipments?")
+    stale = next(row for row in conversations.audit_turns if row.id == reserved.turn_id)
+    assert stale.outcome is TurnOutcome.AGENT_ERROR
+    assert later.turn_id != reserved.turn_id
+    assert any(row.id == reserved.turn_id for row in conversations.turns)
 
 
 async def test_stale_reservation_is_finalized_without_dropping_accounting() -> None:

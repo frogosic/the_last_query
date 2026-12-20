@@ -180,6 +180,10 @@ async def _execute_query(
                 await _finish_failed_turn(conversations, caller, request, reserved)
                 recorded = True
                 raise HTTPException(status_code=502, detail="LLM request failed.") from exc
+            except SqlConversationError as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise _http_error(exc) from exc
             except asyncio.CancelledError:
                 await _finish_failed_turn(conversations, caller, request, reserved)
                 recorded = True
@@ -227,6 +231,10 @@ async def _execute_query(
                 await _finish_failed_turn(conversations, caller, request, reserved)
                 recorded = True
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
+            except SqlConversationError as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise _http_error(exc) from exc
             except asyncio.CancelledError:
                 await _finish_failed_turn(conversations, caller, request, reserved)
                 recorded = True

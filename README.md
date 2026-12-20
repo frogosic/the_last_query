@@ -80,7 +80,7 @@ export ANTHROPIC_API_KEY=...
 docker compose up --build
 ```
 
-The API is then at `http://127.0.0.1:8000`. The app database is published on port `5433` if you need to inspect it. A later `docker compose up` does not re-run the migration, because the database volume already exists.
+The API is then at `http://127.0.0.1:8000`. Compose binds that port and the app-database inspection port `5433` to loopback only. `QUESTION_TIMEOUT_SECONDS` and `QUESTION_RECORD_RESERVE_SECONDS` default to `240` and `5`. A later `docker compose up` does not re-run the migration, because the database volume already exists.
 
 ## Authentication
 
@@ -128,7 +128,7 @@ Application checks are not a substitute for database permissions.
 | `PATCH` | `/api/v1/conversations/{id}` | Replace the title. |
 | `DELETE` | `/api/v1/conversations/{id}` | Remove the live conversation. Audit rows stay. |
 
-Status codes: `400` rejected input, `401` missing or wrong token, `403` locked caller, `404` unknown conversation, `429` rate or size cap, `500` unexpected failure, `502` model failure, `503` store failure, `504` model timeout. A timeout or provider failure during input validation uses the same `504` or `502` mapping as agent execution.
+Status codes: `400` rejected input, `401` missing or wrong token, `403` locked caller, `404` unknown conversation, `429` rate or size cap, `500` unexpected failure, `502` model failure, `503` store failure, `504` model timeout. Input validation and agent execution use the same mapping. A history-store failure returns `503`.
 
 A question is stored in the app database with its public answer. Logs keep the outcome, the signal, and lengths. They do not keep the question text.
 

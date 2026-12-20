@@ -156,6 +156,8 @@ class SqlConversationService[ContextType]:
             conversation, turns = await self.get_conversation_with_turns(caller_id, conversation_id)
         except NotFoundError:
             return []
+        except Exception as exc:
+            raise SqlConversationError(503, RECORD_FAILED) from exc
         if conversation.caller_id != caller_id:
             return []
         return turns

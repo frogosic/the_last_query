@@ -16,7 +16,7 @@ from the_last_query.config import Settings
 from the_last_query.db.pool import get_db_pool
 from the_last_query.deadline import raise_if_expired, remaining_or_none
 from the_last_query.llm.errors import LLMTimeoutError
-from the_last_query.llm.registry import get_llm
+from the_last_query.llm.registry import ainvoke_llm, get_llm
 
 if TYPE_CHECKING:
     from langchain_core.tools.base import BaseTool
@@ -52,9 +52,9 @@ def _get_compiled_graph(
         remaining = remaining_or_none()
         try:
             if remaining is None:
-                result = await llm_with_tools.ainvoke(messages)
+                result = await ainvoke_llm(llm_with_tools, messages)
             else:
-                result = await asyncio.wait_for(llm_with_tools.ainvoke(messages), timeout=remaining)
+                result = await asyncio.wait_for(ainvoke_llm(llm_with_tools, messages), timeout=remaining)
         except TimeoutError as exc:
             raise LLMTimeoutError("LLM request timed out") from exc
         raise_if_expired()
