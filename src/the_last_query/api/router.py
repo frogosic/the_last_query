@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Awaitable
 from time import perf_counter
 from typing import Annotated
 from uuid import UUID
@@ -32,7 +33,7 @@ from the_last_query.conversations.callers import Caller, CallerStatus
 from the_last_query.conversations.errors import NotFoundError
 from the_last_query.conversations.models import SqlConversationTurn, TurnOutcome
 from the_last_query.conversations.service import ReservedCall, SqlConversationError, SqlConversationService
-from the_last_query.deadline import question_deadline, raise_if_expired
+from the_last_query.deadline import question_deadline, raise_if_expired, remaining_or_none
 from the_last_query.llm.errors import LLMError, LLMTimeoutError, LLMUnavailableError
 from the_last_query.log_text import sanitize_for_log
 
@@ -125,6 +126,16 @@ async def _record_failure(
 _GENERIC_FAILURE = "The request could not be completed."
 
 
+async def _await_with_deadline[T](awaitable: Awaitable[T]) -> T:
+    remaining = remaining_or_none()
+    if remaining is None:
+        return await awaitable
+    try:
+        return await asyncio.wait_for(awaitable, timeout=remaining)
+    except TimeoutError as exc:
+        raise LLMTimeoutError("LLM request timed out") from exc
+
+
 async def _finish_failed_turn(
     conversations: SqlConversationService,
     caller: Caller,
@@ -157,72 +168,73 @@ async def _execute_query(
     recorded = False
     budget = max(settings.question_timeout_seconds - settings.question_record_reserve_seconds, 0.1)
     try:
-        try:
-            with question_deadline(budget):
-                verdict = await asyncio.to_thread(validate_query, request.question)
+        with question_deadline(budget):
+            try:
+                verdict = await _await_with_deadline(asyncio.to_thread(validate_query, request.question))
                 raise_if_expired()
-        except LLMTimeoutError as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
-        except (LLMUnavailableError, LLMError) as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=502, detail="LLM request failed.") from exc
-        except asyncio.CancelledError:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise
-        except Exception as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
+            except LLMTimeoutError as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
+            except (LLMUnavailableError, LLMError) as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=502, detail="LLM request failed.") from exc
+            except asyncio.CancelledError:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise
+            except Exception as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
 
-        if not verdict.allowed:
-            await _record(
-                conversations,
-                caller,
-                request.session_id,
-                request.question,
-                outcome=TurnOutcome.INPUT_REJECTED,
-                signal=_signal_of(verdict),
-                answer=None,
-                reserved=reserved,
-            )
-            recorded = True
-            raise HTTPException(status_code=400, detail=verdict.reason)
+            if not verdict.allowed:
+                await _record(
+                    conversations,
+                    caller,
+                    request.session_id,
+                    request.question,
+                    outcome=TurnOutcome.INPUT_REJECTED,
+                    signal=_signal_of(verdict),
+                    answer=None,
+                    reserved=reserved,
+                )
+                recorded = True
+                raise HTTPException(status_code=400, detail=verdict.reason)
 
-        try:
-            with question_deadline(budget):
+            try:
                 turns = await conversations.approved_history(caller.id, reserved.conversation_id)
-                result = await run_agent_query(
-                    question=request.question,
-                    session_id=request.session_id,
-                    settings=settings,
-                    include_data=include_data,
-                    history=history_from_turns(turns),
+                result = await _await_with_deadline(
+                    run_agent_query(
+                        question=request.question,
+                        session_id=request.session_id,
+                        settings=settings,
+                        include_data=include_data,
+                        history=history_from_turns(turns),
+                    )
                 )
                 raise_if_expired()
-        except LLMTimeoutError as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
-        except (LLMUnavailableError, LLMError) as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=502, detail="LLM request failed.") from exc
-        except (SQLAgentNoResponseError, SQLAgentInvalidResponseError) as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except asyncio.CancelledError:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise
-        except Exception as exc:
-            await _finish_failed_turn(conversations, caller, request, reserved)
-            recorded = True
-            raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
+            except LLMTimeoutError as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=504, detail="LLM request timed out; please retry.") from exc
+            except (LLMUnavailableError, LLMError) as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=502, detail="LLM request failed.") from exc
+            except (SQLAgentNoResponseError, SQLAgentInvalidResponseError) as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            except asyncio.CancelledError:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise
+            except Exception as exc:
+                await _finish_failed_turn(conversations, caller, request, reserved)
+                recorded = True
+                raise HTTPException(status_code=500, detail=_GENERIC_FAILURE) from exc
 
         outcome = TurnOutcome.OUTPUT_REPLACED if result.output_replaced else TurnOutcome.ANSWERED
         signal = Signal.OUTPUT_REPLACED if result.output_replaced else Signal.OK

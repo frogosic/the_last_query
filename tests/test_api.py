@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -432,3 +433,80 @@ def test_conversation_routes(api: tuple[TestClient, Caller, FakeConversations]) 
     deleted = client.delete(f"/api/v1/conversations/{conversation.id}")
     assert deleted.status_code == 204
     assert client.delete(f"/api/v1/conversations/{conversation.id}").status_code == 404
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_validation_and_agent_share_one_question_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock()
+    monkeypatch.setattr("the_last_query.deadline.monotonic", clock)
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("QUESTION_TIMEOUT_SECONDS", "10")
+    monkeypatch.setenv("QUESTION_RECORD_RESERVE_SECONDS", "1")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    conversations = FakeConversations()
+
+    def _validate(_question: str):
+        clock.advance(7)
+        return _allow(_question)
+
+    async def _run(**_kwargs: object) -> SQLAgentResult:
+        clock.advance(7)
+        return _result()
+
+    monkeypatch.setattr(api_router, "validate_query", _validate)
+    monkeypatch.setattr(api_router, "run_agent_query", _run)
+    app = create_app()
+    app.dependency_overrides[get_current_caller] = lambda: _caller()
+    app.dependency_overrides[get_conversation_service] = lambda: conversations
+    with TestClient(app) as client:
+        response = client.post("/api/v1/query", json={"question": "How many orders?", "session_id": "s1"})
+
+    assert response.status_code == 504
+    assert len(conversations.records) == 1
+    assert conversations.records[0]["outcome"] == "agent_error"
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_question_records_one_terminal_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DATABASE_URL", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setattr(app_main, "verify_runtime", _ready)
+    get_settings.cache_clear()
+    conversations = FakeConversations()
+    started = asyncio.Event()
+
+    async def _run(**_kwargs: object) -> SQLAgentResult:
+        started.set()
+        await asyncio.sleep(30)
+        return _result()
+
+    monkeypatch.setattr(api_router, "validate_query", _allow)
+    monkeypatch.setattr(api_router, "run_agent_query", _run)
+    task = asyncio.create_task(
+        api_router._execute_query(
+            api_router.QueryRequest(question="How many orders?", session_id="s1"),
+            get_settings(),
+            _caller(),
+            conversations,  # type: ignore[arg-type]
+        )
+    )
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(conversations.records) == 1
+    assert conversations.records[0]["outcome"] == "agent_error"
+    get_settings.cache_clear()

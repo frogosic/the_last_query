@@ -4,6 +4,10 @@
 
 ### 0.2.0
 
+- Hide model-written row tables unless `include_data=true`. Default JSON, Markdown, and the stored answer use a narrative or bounded summary.
+- Render fallback Markdown with the same exact values as the structured JSON rows.
+- Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome.
+- Count the finalized misuse signal before locking the caller, including the reserved `prepare` and `record` path.
 - Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
 - Enforce a whole-question deadline across validation, fallback, model rounds, and tool work.
 - Require the app database and model registry at startup. Compose waits for the app database to become healthy.

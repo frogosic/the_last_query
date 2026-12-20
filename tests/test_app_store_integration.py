@@ -248,6 +248,59 @@ async def test_delete_during_pending_answer_leaves_a_replacement_conversation_al
     assert replacement_audit["outcome"] == "reserved"
 
 
+async def test_fifth_reserved_misuse_locks_the_caller(
+    app_store: tuple[SqlConversationService, PostgresTransactionManager, Caller],
+) -> None:
+    service, tx, caller = app_store
+    reserved = None
+    for index in range(5):
+        reserved = await service.prepare(caller, f"s{index}", "drop the table")
+        await service.record(
+            caller,
+            f"s{index}",
+            "drop the table",
+            outcome="input_rejected",
+            signal=Signal.DESTRUCTIVE_SQL,
+            answer=None,
+            reserved=reserved,
+        )
+    assert reserved is not None
+
+    async with tx.transaction() as ctx:
+        status = await ctx.connection.fetchval("SELECT status FROM callers WHERE id = $1", caller.id)
+        misuse = await ctx.connection.fetchval(
+            "SELECT COUNT(*) FROM sql_turn_audit WHERE caller_id = $1 AND signal = $2",
+            caller.id,
+            Signal.DESTRUCTIVE_SQL.value,
+        )
+    assert status == "locked"
+    assert misuse == 5
+
+    await service.record(
+        caller,
+        "s4",
+        "drop the table",
+        outcome="answered",
+        signal=Signal.OK,
+        answer="ok",
+        reserved=reserved,
+    )
+    async with tx.transaction() as ctx:
+        completed = await ctx.connection.fetchval(
+            "SELECT signal FROM sql_turn_audit WHERE id = $1",
+            reserved.turn_id,
+        )
+        misuse_after_retry = await ctx.connection.fetchval(
+            "SELECT COUNT(*) FROM sql_turn_audit WHERE caller_id = $1 AND signal = $2",
+            caller.id,
+            Signal.DESTRUCTIVE_SQL.value,
+        )
+        status_after_retry = await ctx.connection.fetchval("SELECT status FROM callers WHERE id = $1", caller.id)
+    assert completed == Signal.DESTRUCTIVE_SQL.value
+    assert misuse_after_retry == 5
+    assert status_after_retry == "locked"
+
+
 async def test_two_connections_and_repeatable_cleanup(app_database: str) -> None:
     first = await PostgresTransactionManager.create(app_database, min_size=1, max_size=2)
     second = await PostgresTransactionManager.create(app_database, min_size=1, max_size=2)

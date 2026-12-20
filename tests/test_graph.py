@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -22,6 +23,9 @@ class _FakeBoundLlm:
     def invoke(self, messages: list[BaseMessage]) -> AIMessage:
         self.invocations.append(messages)
         return AIMessage(content="ok")
+
+    async def ainvoke(self, messages: list[BaseMessage]) -> AIMessage:
+        return self.invoke(messages)
 
 
 class _FakeLlm:
@@ -68,7 +72,7 @@ class _FakeStateGraph:
         return self
 
 
-def test_compiled_graph_wires_the_tool_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_compiled_graph_wires_the_tool_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_pool = object()
     fake_tools = [object(), object()]
     fake_llm = _FakeLlm()
@@ -106,7 +110,7 @@ def test_compiled_graph_wires_the_tool_loop(monkeypatch: pytest.MonkeyPatch) -> 
     ]
 
     call_model = built.nodes["call_model"]
-    out = call_model({"messages": [HumanMessage(content="question")]})
+    out = await call_model({"messages": [HumanMessage(content="question")]})
     assert isinstance(out["messages"][0], AIMessage)
     sent = fake_llm.bound.invocations[0]
     assert sent[0].content == graph.SYSTEM_PROMPT
@@ -150,6 +154,32 @@ def test_compiled_graph_is_cached_for_the_same_limits(monkeypatch: pytest.Monkey
 
     assert first is second
     assert calls == [(50, 5)]
+
+
+async def test_slow_in_flight_model_call_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    from the_last_query.deadline import question_deadline
+    from the_last_query.llm.errors import LLMTimeoutError
+
+    class _SlowBound:
+        async def ainvoke(self, _messages: list[object]) -> AIMessage:
+            await asyncio.sleep(0.2)
+            return AIMessage(content="late")
+
+        def invoke(self, _messages: list[object]) -> AIMessage:
+            return AIMessage(content="late")
+
+    class _SlowLlm:
+        def bind_tools(self, _tools: list[object]) -> _SlowBound:
+            return _SlowBound()
+
+    monkeypatch.setattr(graph, "get_db_pool", lambda: object())
+    monkeypatch.setattr(graph, "build_tools", lambda **_kwargs: [])
+    monkeypatch.setattr(graph, "get_llm", lambda: _SlowLlm())
+    built = graph._get_compiled_graph(row_cap=10, timeout_seconds=2)
+
+    with question_deadline(0.05):
+        with pytest.raises(LLMTimeoutError):
+            await built.ainvoke({"messages": [HumanMessage(content="question")], "tool_call_count": 0})
 
 
 def test_build_agent_uses_settings_limits(monkeypatch: pytest.MonkeyPatch) -> None:

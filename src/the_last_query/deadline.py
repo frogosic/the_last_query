@@ -29,3 +29,8 @@ def raise_if_expired() -> None:
         from the_last_query.llm.errors import LLMTimeoutError
 
         raise LLMTimeoutError("LLM request timed out")
+
+
+def remaining_or_none() -> float | None:
+    raise_if_expired()
+    return remaining_seconds()

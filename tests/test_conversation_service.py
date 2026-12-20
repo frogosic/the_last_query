@@ -404,6 +404,46 @@ async def test_fifth_misuse_locks_and_guidance_does_not() -> None:
     assert callers.callers[caller.id].status is CallerStatus.LOCKED
 
 
+async def test_fifth_reserved_misuse_locks_after_prepare_and_record() -> None:
+    caller = _caller()
+    limits = SqlConversationLimits(misuse_threshold=5, misuse_span_days=7, max_stored_chars=40)
+    service, conversations, callers = _service(caller, limits)
+    for index in range(4):
+        reserved = await service.prepare(caller, f"s{index}", "drop")
+        await service.record(
+            caller,
+            f"s{index}",
+            "drop",
+            outcome="input_rejected",
+            signal=Signal.DESTRUCTIVE_SQL,
+            answer=None,
+            reserved=reserved,
+        )
+    assert callers.callers[caller.id].status is CallerStatus.ACTIVE
+    reserved = await service.prepare(caller, "s4", "drop")
+    await service.record(
+        caller,
+        "s4",
+        "drop",
+        outcome="input_rejected",
+        signal=Signal.DESTRUCTIVE_SQL,
+        answer=None,
+        reserved=reserved,
+    )
+    assert callers.callers[caller.id].status is CallerStatus.LOCKED
+    await service.record(
+        caller,
+        "s4",
+        "drop",
+        outcome="answered",
+        signal=Signal.OK,
+        answer="ok",
+        reserved=reserved,
+    )
+    assert conversations.audit_turns[-1].signal is Signal.DESTRUCTIVE_SQL
+    assert callers.callers[caller.id].status is CallerStatus.LOCKED
+
+
 async def test_owner_renames_the_conversation() -> None:
     caller = _caller()
     service, conversations, _callers = _service(caller, SqlConversationLimits())

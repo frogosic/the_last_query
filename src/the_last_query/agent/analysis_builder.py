@@ -24,7 +24,6 @@ from the_last_query.agent.output_guard import (
 )
 from the_last_query.agent.prompts import SQL_AGENT_TOOL_CAP_EXCEEDED_MESSAGE
 from the_last_query.agent.sql_validator import validate_sql
-from the_last_query.agent.value_normalizer import normalize_display_value
 
 if TYPE_CHECKING:
     from the_last_query.agent.execution_harvest import (
@@ -89,26 +88,26 @@ def resolve_public_answer(
         return _answer_from_result_sets(result_sets, include_data=include_data)
 
     if guard_result.allowed and cleaned:
-        return cleaned
+        return _public_text(cleaned, result_sets, include_data=include_data)
 
     if guard_result.reason == "final_answer_contains_restricted_term" and _narrative_quotes_allowed_rows(
         original,
         result_sets,
     ):
-        return original
+        return _public_text(original, result_sets, include_data=include_data)
 
     if (
         guard_result.reason == "final_answer_contains_policy_bypass_suggestion"
         and cleaned
         and cleaned != SAFE_FALLBACK_ANSWER
     ):
-        return cleaned
+        return _public_text(cleaned, result_sets, include_data=include_data)
 
     if _result_sets_have_rows(result_sets):
         return _answer_from_result_sets(result_sets, include_data=include_data)
 
     if cleaned:
-        return cleaned
+        return _public_text(cleaned, result_sets, include_data=include_data)
 
     return SAFE_FALLBACK_ANSWER
 
@@ -129,6 +128,21 @@ def _narrative_quotes_allowed_rows(answer: str, result_sets: list[ResultSet]) ->
 
 def _result_sets_have_rows(result_sets: list[ResultSet]) -> bool:
     return any(result_set.rows for result_set in result_sets)
+
+
+_MARKDOWN_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$", re.MULTILINE)
+
+
+def _contains_markdown_table(answer: str) -> bool:
+    return _MARKDOWN_TABLE_SEPARATOR.search(answer) is not None
+
+
+def _public_text(answer: str, result_sets: list[ResultSet], *, include_data: bool) -> str:
+    if include_data or not _contains_markdown_table(answer):
+        return answer
+    if _result_sets_have_rows(result_sets):
+        return _answer_from_result_sets(result_sets, include_data=False)
+    return SAFE_FALLBACK_ANSWER
 
 
 def _answer_from_result_sets(result_sets: list[ResultSet], *, include_data: bool) -> str:
@@ -214,7 +228,7 @@ def _tables_for_execution(execution: RunQueryExecution) -> tuple[str, ...]:
 def _display_cell(value: Any) -> str:
     if value is None:
         return ""
-    return str(normalize_display_value(value))
+    return str(value)
 
 
 def _build_columns(
