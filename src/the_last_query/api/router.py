@@ -179,7 +179,9 @@ async def _execute_query(
     try:
         with question_deadline(budget):
             try:
-                verdict = await _await_with_deadline(asyncio.to_thread(validate_query, request.question))
+                turns = await _await_with_deadline(conversations.approved_history(caller.id, reserved.conversation_id))
+                raise_if_expired()
+                verdict = await _await_with_deadline(asyncio.to_thread(validate_query, request.question, turns))
                 raise_if_expired()
             except LLMTimeoutError as exc:
                 await _finish_failed_turn(conversations, caller, request, reserved)
@@ -217,8 +219,6 @@ async def _execute_query(
                 raise HTTPException(status_code=400, detail=verdict.reason)
 
             try:
-                turns = await _await_with_deadline(conversations.approved_history(caller.id, reserved.conversation_id))
-                raise_if_expired()
                 result = await _await_with_deadline(
                     run_agent_query(
                         question=request.question,

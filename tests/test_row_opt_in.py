@@ -89,7 +89,7 @@ async def _ready() -> None:
     return None
 
 
-def _allow(_question: str) -> object:
+def _allow(_question: str, *_args: object, **_kwargs: object) -> object:
     return type("Verdict", (), {"allowed": True, "reason": "", "category": Signal.OK})()
 
 

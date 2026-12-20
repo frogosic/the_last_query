@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     query_timeout_seconds: int = 120
     question_timeout_seconds: float = 240.0
     question_record_reserve_seconds: float = 5.0
+    conversation_inactivity_days: int = 14
+    conversation_max_turns: int = 200
+    conversation_max_open: int = 100
+    conversation_max_stored_chars: int = 4000
+    conversation_max_calls_per_day: int = 1000
+    conversation_max_calls_per_minute: int = 60
+    conversation_misuse_threshold: int = 5
+    conversation_misuse_span_days: int = 7
+    conversation_stale_reservation_seconds: int = 600
 
     table_access_path: Path = Path("examples/table_access.yaml")
     models_path: Path = Path("examples/models.yml")
@@ -43,6 +52,23 @@ class Settings(BaseSettings):
     app_db_pool_max_inactive_connection_lifetime: float = 300.0
     app_db_pool_acquire_timeout: float = 10.0
     app_db_command_timeout: float = 30.0
+
+    @field_validator(
+        "conversation_inactivity_days",
+        "conversation_max_turns",
+        "conversation_max_open",
+        "conversation_max_stored_chars",
+        "conversation_max_calls_per_day",
+        "conversation_max_calls_per_minute",
+        "conversation_misuse_threshold",
+        "conversation_misuse_span_days",
+        "conversation_stale_reservation_seconds",
+    )
+    @classmethod
+    def positive_limit(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("must be >= 1")
+        return value
 
     @field_validator(
         "api_token",

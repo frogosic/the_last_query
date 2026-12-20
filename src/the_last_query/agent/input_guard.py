@@ -25,6 +25,14 @@ def _extract_text(content: object) -> str:
     return str(content or "")
 
 
+def _guard_input(question: str, history: list[str] | None) -> str:
+    prior = [item.strip() for item in history or [] if item and item.strip()]
+    if not prior:
+        return question
+    listed = "\n".join(f"- {item}" for item in prior)
+    return f"Previous approved questions:\n{listed}\n\nCurrent question:\n{question}"
+
+
 def _strip_json_fences(raw: str) -> str:
     raw = raw.strip()
     raw = re.sub(r"^\s*```(?:json)?\s*", "", raw)
@@ -44,17 +52,17 @@ class LlmInputGuard[VerdictT: BaseModel]:
         self.verdict_model = verdict_model
         self.fallback_verdict = fallback_verdict
 
-    def validate(self, question: str) -> VerdictT:
+    def validate(self, question: str, history: list[str] | None = None) -> VerdictT:
         """Ask the model for a verdict. Unparseable output is the fail-closed fallback.
 
         The question and the model reason stay out of the logs.
         """
-        logger.info("validating query input: question_len=%d", len(question))
+        logger.info("validating query input: question_len=%d history_turns=%d", len(question), len(history or []))
 
         llm = get_llm()
         messages = [
             SystemMessage(content=self.system_prompt),
-            HumanMessage(content=question),
+            HumanMessage(content=_guard_input(question, history)),
         ]
 
         response = invoke_llm(llm, messages)
