@@ -4,24 +4,19 @@
 
 ### 0.2.0
 
-- Hide model-written row tables unless `include_data=true`. Default JSON, Markdown, and the stored answer use a narrative or bounded summary.
-- Render fallback Markdown with the same exact values as the structured JSON rows.
-- Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome.
-- Count the finalized misuse signal before locking the caller, including the reserved `prepare` and `record` path.
-- Bind Compose API and app-database ports to loopback, and pass through the question budget settings.
-- Map provider timeouts to `504`, other provider failures to `502`, history-store failures to `503`, and unexpected errors to a generic `500` in both input validation and agent execution.
-- Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
-- Enforce a whole-question deadline across validation, fallback, model rounds, and tool work.
-- Require the app database and model registry at startup. Compose waits for the app database to become healthy.
-- Remove unused `DB_SCHEMA_ALLOWLIST` and the unused input-guard and fallback helpers.
-
-### 0.1.2
-
 - Keep structured result values exact. Zero-padded text and decimal strings are no longer coerced in `include_data` rows. `schema_version` stays `2.0`.
 - Skip duplicate-row observations when a cell cannot be hashed, including array values.
+- Hide model-written row tables unless `include_data=true`. Default JSON, Markdown, and the stored answer use a narrative or bounded summary.
+- Render fallback Markdown with the same exact values as the structured JSON rows.
+- Add `analysis_status` so a successful HTTP response can still report `complete`, `partial`, `blocked`, or `error`.
 - Finish a reserved turn against the reserved conversation id. Deleting that conversation no longer recreates it.
-- Map input-validation timeouts and provider failures to the same `504` and `502` responses as agent execution. Unexpected failures return a generic `500`.
-- Add `analysis_status` and keep row tables out of the public answer unless `include_data=true`.
+- Count the finalized misuse signal before locking the caller, including the reserved `prepare` and `record` path.
+- Rebuild follow-up context from approved live turns instead of process memory. Deletion, idle expiry, and session-label reuse start fresh.
+- Enforce one whole-question deadline across validation, history, model rounds, and tools, while reserving time to record the outcome.
+- Require the app database and model registry at startup. Compose waits for the app database to become healthy.
+- Bind Compose API and app-database ports to loopback, and pass through the question budget settings.
+- Map provider timeouts to `504`, other provider failures to `502`, history-store failures to `503`, and unexpected errors to a generic `500` in both input validation and agent execution.
+- Remove unused `DB_SCHEMA_ALLOWLIST` and the unused input-guard and fallback helpers.
 
 ## 0.1.1
 

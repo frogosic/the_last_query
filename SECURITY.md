@@ -6,6 +6,7 @@ The model is not the security boundary. The HTTP response is not the security bo
 
 | Version | Supported |
 | --- | --- |
+| 0.2.x | Yes |
 | 0.1.x | Yes |
 
 ## Report a vulnerability
