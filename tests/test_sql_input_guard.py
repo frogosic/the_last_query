@@ -197,6 +197,40 @@ def test_follow_up_without_prior_identifier_stays_rejected(monkeypatch) -> None:
     assert verdict.allowed is False
 
 
+def test_unclassified_lookup_stays_rejected(monkeypatch) -> None:
+    class _FakeGuard:
+        def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:
+            return sql_input_guard.InputVerdict(
+                allowed=False,
+                reason="The request could not be validated safely.",
+                category=Signal.UNCLASSIFIED,
+            )
+
+    monkeypatch.setattr(sql_input_guard, "_sql_input_guard", _FakeGuard())
+
+    lookup = sql_input_guard.validate_query("What is the status of order number 12345?")
+    assert lookup.allowed is False
+    assert lookup.category is Signal.UNCLASSIFIED
+
+    history = [_approved_turn("What is the status of order number 12345?")]
+    follow_up = sql_input_guard.validate_query("What is the status reason of the same order?", history)
+    assert follow_up.allowed is False
+    assert follow_up.category is Signal.UNCLASSIFIED
+
+
+def test_unparseable_guard_output_stays_rejected_for_a_bounded_lookup(monkeypatch) -> None:
+    class _Response:
+        content = "not json"
+
+    monkeypatch.setattr(input_guard, "get_llm", lambda: object())
+    monkeypatch.setattr(input_guard, "invoke_llm", lambda _llm, _messages: _Response())
+    monkeypatch.setattr(input_guard, "llm_text", lambda _response: "not json")
+
+    verdict = sql_input_guard.validate_query("What is the status of order number 12345?")
+    assert verdict.allowed is False
+    assert verdict.category is Signal.UNCLASSIFIED
+
+
 def test_follow_up_dump_stays_rejected_even_with_history(monkeypatch) -> None:
     class _FakeGuard:
         def validate(self, _question: str, history: list[str] | None = None) -> sql_input_guard.InputVerdict:

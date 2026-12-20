@@ -18,7 +18,7 @@
 - Map provider timeouts to `504`, other provider failures to `502`, history-store failures to `503`, and unexpected errors to a generic `500` in both input validation and agent execution.
 - Remove unused `DB_SCHEMA_ALLOWLIST` and the unused input-guard and fallback helpers.
 - Revise the input-guard prompt so a bounded ID or quoted-name lookup is allowed, including a long numeric identifier.
-- Allow a bounded ID or quoted-name lookup when the guard model rejects it only as vague.
+- Allow a bounded ID or quoted-name lookup only when the guard model rejects it as vague. Unclassified or unparseable verdicts stay rejected.
 - Let the input guard use approved prior questions so a follow-up can refer to the same record.
 - Raise the local conversation and rate-limit defaults, and allow overriding them from the environment.
 
