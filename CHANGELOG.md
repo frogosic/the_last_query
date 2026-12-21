@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add PyPI package metadata and a trusted-publishing workflow.
+
 ## 0.2.0
 
 - Keep structured result values exact. Zero-padded text and decimal strings are no longer coerced in `include_data` rows. `schema_version` stays `2.0`.
