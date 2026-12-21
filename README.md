@@ -55,6 +55,10 @@ Copy `examples/.env.example` and edit it before starting the app.
 Install the package from PyPI, or work from a git checkout:
 
 ```bash
+pip install the-last-query
+```
+
+```bash
 uv add the-last-query
 ```
 
