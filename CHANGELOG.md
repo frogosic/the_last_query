@@ -4,6 +4,7 @@
 
 - Add PyPI package metadata and a trusted-publishing workflow.
 - Allow the publish workflow to be started manually when a release is already published.
+- Pin the PyPI publish action to a commit SHA that has a published container image.
 
 ## 0.2.0
 
