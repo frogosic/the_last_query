@@ -52,11 +52,21 @@ Copy `examples/.env.example` and edit it before starting the app.
 
 ## Setup
 
+Install the package from PyPI, or work from a git checkout:
+
+```bash
+uv add the-last-query
+```
+
+From a checkout:
+
 ```bash
 uv sync --all-groups
 cp examples/.env.example .env
 psql "$APP_DATABASE_URL" -f migrations/001_init.sql
 ```
+
+The migration and example files live in the repository. A PyPI install provides the Python package; keep using the checkout for `migrations/` and `examples/`.
 
 Replace the placeholder model ids in `examples/models.yml`. The `balanced` alias needs a primary model and two fallbacks. Each fallback must use a different vendor from the primary and from each other. Supported providers are `anthropic`, `openai`, and `ollama`. Set the API key for each hosted provider you list. `SQL_AGENT__MODEL` may name another registered alias. A raw model id is rejected.
 
